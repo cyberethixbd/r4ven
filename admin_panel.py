@@ -20,6 +20,7 @@ from string import Template
 
 from flask import Blueprint, Response, redirect, request, session
 
+import discord_tools
 import history
 from utils import unsend_webhook_message
 
@@ -270,7 +271,7 @@ HISTORY_PAGE = Template(
     "ar <b>Unsend</b> diye Discord channel theke delete kora jabe. "
     "Shudhu ei webhook nijei pathano message unsend korte parbe. "
     "History <code>admin_history.json</code>-e thake; Vercel-e /tmp ephemeral.</p>$message$rows"
-    "</div></body></html>"
+    "$danger</div></body></html>"
 )
 
 
@@ -325,7 +326,81 @@ def _render_history(message: str = "") -> str:
             + "<button class='danger' type='submit'>Unsend all</button></form>"
         )
     return HISTORY_PAGE.substitute(style=_STYLE, csrf=csrf, message=message,
-                                   rows=rows)
+                                   rows=rows, danger=_render_danger(csrf))
+
+
+def _flush_password_ok(supplied: str) -> bool:
+    expected = os.environ.get("ADMIN_FLUSH_PASSWORD", "").strip() or ADMIN_PASS
+    return bool(supplied) and hmac.compare_digest(supplied, expected)
+
+
+def _resolve_channel_id() -> str:
+    env_channel = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+    if env_channel:
+        return env_channel
+    for entry in history.load():
+        channel = str(entry.get("channel_id") or "")
+        if channel:
+            return channel
+    return ""
+
+
+def _render_danger(csrf: str) -> str:
+    channel = _resolve_channel_id()
+    bot_mode = bool(os.environ.get("DISCORD_BOT_TOKEN", "").strip()) and bool(channel)
+    if bot_mode:
+        desc = ("Bot mode: channel <code>%s</code>-er <b>sob message</b> "
+                "(onno user er gulo o) delete hobe." % html.escape(channel))
+    else:
+        desc = ("Webhook mode: shudhu ei tool je message/photo pathiyeche segulo delete hobe. "
+                "Pura channel flush korte <code>DISCORD_BOT_TOKEN</code> + "
+                "<code>DISCORD_CHANNEL_ID</code> set korun.")
+    return (
+        "<div style='margin-top:24px;border-top:1px solid #7f1d1d;padding-top:16px'>"
+        "<h2 style='color:#fca5a5'>Flush channel</h2>"
+        "<p class='sub'>%s Ei kaj <b>undo hobe na</b> — confirm korte password din.</p>"
+        "<form method='post' action='/admin/history/flush' "
+        "onsubmit=\"return confirm('Pura channel flush korben? Ei kaj undo hobe na!')\">"
+        "<input type='hidden' name='csrf' value='%s'>"
+        "<label for='fp'>Confirm password</label>"
+        "<input id='fp' name='password' type='password' "
+        "autocomplete='current-password' required>"
+        "<button class='danger' type='submit'>Flush channel</button></form></div>"
+        % (desc, csrf)
+    )
+
+
+def _flush_channel() -> tuple[bool, str]:
+    token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    channel = _resolve_channel_id()
+    if token and channel:
+        result = discord_tools.flush_channel(token, channel)
+        if not result["ok"]:
+            return False, "Flush fail: " + result["error"]
+        history.replace([])
+        note = f"Channel flush: {result['deleted']} ta message delete hoyeche"
+        if result["failed"]:
+            note += f", {result['failed']} ta delete kora jayni"
+        return True, note + "."
+
+    entries = history.load()
+    if not entries:
+        return False, ("History khali. Pura channel flush korte "
+                       "DISCORD_BOT_TOKEN + DISCORD_CHANNEL_ID set korun.")
+    deleted = 0
+    kept: list[dict] = []
+    for entry in entries:
+        ok, _note = _discord_delete(entry)
+        if ok:
+            deleted += 1
+        else:
+            kept.append(entry)
+    history.replace(kept)
+    note = f"{deleted} ta tool message unsent hoyeche (webhook mode)."
+    if kept:
+        note += f" {len(kept)} ta fail."
+    note += " Pura channel flush korte bot token set korun."
+    return True, note
 
 
 def _discord_delete(entry: dict) -> tuple[bool, str]:
@@ -443,6 +518,18 @@ def admin_history_clear():
     if kept:
         msg += f"<div class='err'>{len(kept)} ta unsend kora jayni.</div>"
     return _render_history(msg)
+
+
+@admin_bp.route("/admin/history/flush", methods=["POST"])
+@login_required
+def admin_history_flush():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    if not _flush_password_ok(request.form.get("password", "")):
+        return _render_history("<div class='err'>Password vul — kichu delete hoyni.</div>")
+    ok, note = _flush_channel()
+    css = "ok" if ok else "err"
+    return _render_history(f"<div class='{css}'>{html.escape(note)}</div>")
 
 
 @admin_bp.route("/admin/logout", methods=["POST"])

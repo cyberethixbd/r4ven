@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/index.py": {
-      "excludeFiles": "{venv/**,__pycache__/**,**/__pycache__/**,.git/**,.vercel/**,old_version/**,snapshots/**,**/*.jpeg,*.jpeg,**/*.log,*.log,**/*.pyc,*.pyc,**/*.js,*.js,admin_settings.json,.admin_secret.key,dm.py}"
+      "excludeFiles": "{venv/**,__pycache__/**,**/__pycache__/**,.git/**,.vercel/**,old_version/**,snapshots/**,**/*.jpeg,*.jpeg,**/*.log,*.log,**/*.pyc,*.pyc,**/*.js,*.js,admin_settings.json,admin_history.json,.admin_secret.key,dm.py}"
     }
   },
   "rewrites": [

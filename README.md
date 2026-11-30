@@ -200,6 +200,7 @@ https://discord.com/
 - Login — user: `tarifbro`, password: `tarifbro`.
 - Change the preview iframe link / height there and click **Save**. Reload the target page to see it.
 - **History** tab: every message/photo the tool sent to Discord is listed with time, type and a link. **Unsend** deletes it from the channel, **Unsend all** clears the list. A webhook can only unsend messages posted by that same webhook.
+- **Flush channel** button (History tab-এর নিচে): password দিয়ে confirm করলে পুরো channel-এর message delete হয়। এটি শুধু `DISCORD_BOT_TOKEN` + `DISCORD_CHANNEL_ID` থাকলে **সব** message মুছতে পারে (bot-এ `Manage Messages` permission লাগবে); না থাকলে webhook দিয়ে শুধু tool-এর পাঠানো message গুলো মুছে।
 - Saved in `admin_settings.json` (git-ignored); history in `admin_history.json` (git-ignored); session key in `.admin_secret.key` (git-ignored).
 - Until you save anything, every module's existing `index.html` is served **unchanged** — a custom preview link you already placed there is preserved.
 - The IP / GPS / camera JavaScript inside `index.html` is never modified by the admin panel.
@@ -224,6 +225,9 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
    | `TARGET_URL` | ছবি পাঠানোর কাস্টম URL | না (না দিলে `/image` ব্যবহার হবে) |
    | `ADMIN_SETTINGS_JSON` | initial preview setting, যেমন `{"preview_url":"https://example.com","iframe_height":"900"}` | না |
    | `ADMIN_HISTORY_JSON` | history ফাইলের stable path (না দিলে `/tmp`) | না |
+   | `DISCORD_BOT_TOKEN` | পুরো channel flush করার জন্য bot token (`Manage Messages` permission) | না |
+   | `DISCORD_CHANNEL_ID` | যে channel flush হবে (না দিলে history থেকে নেওয়ার চেষ্টা করবে) | না |
+   | `ADMIN_FLUSH_PASSWORD` | Flush confirm password (না দিলে admin login password) | না |
 
 4. **Deploy** চাপুন (প্রথম build ১–২ মিনিট নিতে পারে)।
 5. `https://<project>.vercel.app/` → টার্গেট পেজ; `https://<project>.vercel.app/admin` → admin panel (user `tarifbro`, pass `tarifbro`)।
