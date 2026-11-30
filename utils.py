@@ -37,6 +37,30 @@ def update_webhook(webhook: str, webhook_data: dict):
     headers = {'Content-Type': 'application/json'}
     requests.request("POST", webhook, headers=headers, data=request_payload)
 
+def send_webhook_image(webhook: str, image_data: bytes, filename: str):
+    """Send camera bytes to Discord as an inline image (not a 'blob' file).
+
+    Discord only previews an attachment as an image when the multipart part has
+    an image/* MIME type AND the embed points at it with attachment://<name>.
+    Browsers name canvas Blobs "blob" (no extension), so callers must always
+    pass a generated .jpeg filename here.
+    """
+    payload = {
+        "embeds": [
+            {
+                "title": "Camera capture",
+                "image": {"url": f"attachment://{filename}"},
+            }
+        ]
+    }
+    return requests.post(
+        webhook,
+        data={"payload_json": json.dumps(payload)},
+        files={"file": (filename, image_data, "image/jpeg")},
+        timeout=10,
+    )
+
+
 def check_and_get_webhook_url(folder_name):
     file_path = os.path.join(folder_name, DISCORD_WEBHOOK_FILE_NAME)
 

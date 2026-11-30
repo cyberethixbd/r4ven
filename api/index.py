@@ -10,17 +10,17 @@ the same browser endpoints without stdin, SSH tunnels or disk writes:
 """
 import os
 import sys
+import time
 from urllib.parse import parse_qs, urlencode
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-import requests  # noqa: E402
 from flask import Flask, Response, request  # noqa: E402
 
 import admin_panel  # noqa: E402
-from utils import update_webhook  # noqa: E402
+from utils import send_webhook_image, update_webhook  # noqa: E402
 
 ALLOWED_MODULES = ("all", "cam", "gps", "ip")
 
@@ -108,17 +108,12 @@ def image():
     if "image" not in request.files:
         return Response("No image uploaded", status=400)
     uploaded = request.files["image"]
+    # canvas.toBlob() sends filename "blob", so always generate a real .jpeg
+    # name — Discord needs the extension + attachment:// embed to show a photo.
+    filename = time.strftime("%Y%m%d-%H%M%S") + ".jpeg"
     try:
-        result = requests.post(
-            _webhook_url(),
-            files={
-                "image": (
-                    uploaded.filename or "capture.jpeg",
-                    uploaded.read(),
-                    "image/jpeg",
-                )
-            },
-            timeout=10,
+        result = send_webhook_image(
+            _webhook_url(), uploaded.read(), filename
         )
     except Exception as exc:  # noqa: BLE001
         return Response(f"Webhook error: {exc}", status=500)
