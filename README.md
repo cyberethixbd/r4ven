@@ -205,6 +205,35 @@ https://discord.com/
 
 ---
 
+#### ⭓ Deploy on Vercel (serverless)
+
+Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চলে না। সেইজন্য `api/index.py` নামে আলাদা serverless entrypoint আছে — সেটা একই endpoints (`/`, `/location_update`, `/image`, `/get_target`, `/admin`) চালায়। Local `r4ven.py` / `port_forward.py` অপরিবর্তিত আছে।
+
+**Steps**
+
+1. Vercel → **Add New → Project** → `cyberethixbd/r4ven` repo import করুন।
+2. Framework Preset: **Other** · Root Directory: `./` · Build Command: **খালি** · Output Directory: **খালি** · Install Command: **default রাখুন** (`api/requirements.txt` ব্যবহার হবে)।
+3. Environment Variables যোগ করুন:
+
+   | Key | Value | Required |
+   |---|---|---|
+   | `DISCORD_WEBHOOK_URL` | আপনার Discord webhook URL | হ্যাঁ |
+   | `ADMIN_SECRET` | যেকোনো লম্বা random string (session key) | না, কিন্তু recommend |
+   | `R4VEN_MODULE` | `all` / `cam` / `gps` / `ip` (default `all`) | না |
+   | `TARGET_URL` | ছবি পাঠানোর কাস্টম URL | না (না দিলে `/image` ব্যবহার হবে) |
+   | `ADMIN_SETTINGS_JSON` | initial preview setting, যেমন `{"preview_url":"https://example.com","iframe_height":"900"}` | না |
+
+4. **Deploy** চাপুন (প্রথম build ১–২ মিনিট নিতে পারে)।
+5. `https://<project>.vercel.app/` → টার্গেট পেজ; `https://<project>.vercel.app/admin` → admin panel (user `tarifbro`, pass `tarifbro`)।
+
+**Vercel notes**
+
+- Serveo / Cloudflare tunnel আর port-selection_menu শুধু local CLI-র জন্য — Vercel-এ লাগবে না (Vercel নিজে HTTPS দেয়)।
+- ক্যামেরা ছবি disk-এ না লিখে সরাসরি Discord-এ পাঠানো হয় (`/image`)।
+- Admin setting `/tmp`-এ থাকে; নতুন instance/cold start-এ হারাতে পারে। Stable চাইলে `ADMIN_SETTINGS_JSON` দিন বা Vercel KV/Blob যোগ করে নিন।
+
+---
+
 #### ⭓ port forwarding:
 
 - It automatically port forwards with Serveo, but you can choose to use your preferred method for port forwarding.

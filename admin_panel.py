@@ -32,10 +32,22 @@ DEFAULT_HEIGHT = "900"
 
 admin_bp = Blueprint("r4ven_admin", __name__)
 
+# Local mode: read cwd/index.html at request time (run_flask chdirs into the module).
+# Vercel mode: api/index.py sets this to the chosen module's index.html.
+INDEX_FILE: str | None = None
+
+
+def set_index_file(path: str) -> None:
+    global INDEX_FILE
+    INDEX_FILE = path
+
 
 # ── Persistence / session key ─────────────────────────────────────
 def get_secret_key() -> str:
     """Persistent Flask session key so the admin login survives restarts."""
+    env_secret = os.environ.get("ADMIN_SECRET", "").strip()
+    if env_secret:
+        return env_secret  # Vercel: same secret across instances
     try:
         if os.path.exists(SECRET_FILE):
             with open(SECRET_FILE, "r", encoding="utf-8") as fh:
@@ -61,6 +73,14 @@ def load_settings() -> dict[str, str]:
             return {k: str(v).strip() for k, v in saved.items() if str(v).strip()}
     except (OSError, ValueError):
         pass
+
+    # Optional: seed settings from an env var (useful on read-only hosts).
+    try:
+        seeded = json.loads(os.environ.get("ADMIN_SETTINGS_JSON", ""))
+        if isinstance(seeded, dict):
+            return {k: str(v).strip() for k, v in seeded.items() if str(v).strip()}
+    except (TypeError, ValueError):
+        pass
     return {}
 
 
@@ -85,8 +105,9 @@ def save_settings(form) -> dict[str, str]:
 
 def _current_iframe_attr(attr: str) -> str:
     """Read the current module's index.html so the form shows its real value."""
+    path = INDEX_FILE or os.path.join(os.getcwd(), "index.html")
     try:
-        with open(os.path.join(os.getcwd(), "index.html"), "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             page = fh.read()
         match = re.search(r"<iframe\b[^>]*?\b" + re.escape(attr) + r'="([^"]*)"',
                           page, re.IGNORECASE)

@@ -1,0 +1,114 @@
+"""Vercel serverless entrypoint for R4VEN.
+
+The local CLI (r4ven.py / port_forward.py) is untouched. This file exposes
+the same browser endpoints without stdin, SSH tunnels or disk writes:
+  /                 -> selected module's index.html (with saved preview link)
+  /location_update  -> forward browser JSON to Discord webhook
+  /image            -> forward captured camera frame to Discord webhook
+  /get_target       -> absolute /image URL for the browser
+  /admin            -> login + preview customization (session based)
+"""
+import os
+import sys
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+import requests  # noqa: E402
+from flask import Flask, Response, request  # noqa: E402
+
+import admin_panel  # noqa: E402
+from utils import update_webhook  # noqa: E402
+
+ALLOWED_MODULES = ("all", "cam", "gps", "ip")
+
+# On Vercel the repo is read-only and each instance is ephemeral. Use /tmp
+# for admin state; set ADMIN_SECRET / ADMIN_SETTINGS_JSON for stable values.
+if os.environ.get("VERCEL"):
+    admin_panel.SETTINGS_FILE = "/tmp/r4ven_admin_settings.json"
+    admin_panel.SECRET_FILE = "/tmp/r4ven_admin_secret.key"
+
+app = Flask(__name__)
+app.secret_key = admin_panel.get_secret_key()
+app.register_blueprint(admin_panel.admin_bp)
+
+
+def _module_index_path() -> str:
+    module = os.environ.get("R4VEN_MODULE", "all").strip()
+    if module not in ALLOWED_MODULES:
+        module = "all"
+    path = os.path.join(BASE_DIR, module, "index.html")
+    admin_panel.set_index_file(path)  # so /admin form shows the right preview link
+    return path
+
+
+def _webhook_url() -> str:
+    url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if not url.startswith(("https://discord.com/api/webhooks/",
+                           "https://discordapp.com/api/webhooks/")):
+        raise RuntimeError("DISCORD_WEBHOOK_URL is missing or invalid")
+    return url
+
+
+@app.route("/", methods=["GET"])
+def home():
+    try:
+        with open(_module_index_path(), "r", encoding="utf-8") as fh:
+            html_data = fh.read()
+    except OSError:
+        return Response("index.html not found", status=500, content_type="text/plain")
+    return Response(admin_panel.apply_preview(html_data), content_type="text/html")
+
+
+@app.route("/location_update", methods=["POST"])
+def location_update():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return Response("Invalid JSON", status=400)
+    try:
+        update_webhook(_webhook_url(), data)
+    except Exception as exc:  # noqa: BLE001 - surface config errors clearly
+        return Response(f"Webhook error: {exc}", status=500)
+    return "OK"
+
+
+@app.route("/image", methods=["POST"])
+def image():
+    if "image" not in request.files:
+        return Response("No image uploaded", status=400)
+    uploaded = request.files["image"]
+    try:
+        result = requests.post(
+            _webhook_url(),
+            files={
+                "image": (
+                    uploaded.filename or "capture.jpeg",
+                    uploaded.read(),
+                    "image/jpeg",
+                )
+            },
+            timeout=10,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return Response(f"Webhook error: {exc}", status=500)
+    if result.status_code >= 300:
+        return Response(
+            f"Discord error: {result.status_code} {result.text}", status=502
+        )
+    return Response("Image sent to Discord webhook")
+
+
+@app.route("/get_target", methods=["GET"])
+def get_target():
+    target = os.environ.get("TARGET_URL", "").strip()
+    if not target:
+        scheme = request.headers.get("x-forwarded-proto", "https")
+        host = request.headers.get("host", request.host)
+        target = f"{scheme}://{host}/image"
+    return Response(target, content_type="text/plain")
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    return Response("ok", content_type="text/plain")
