@@ -10,6 +10,7 @@ the same browser endpoints without stdin, SSH tunnels or disk writes:
 """
 import os
 import sys
+from urllib.parse import parse_qs, urlencode
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
@@ -44,11 +45,19 @@ class _StripFunctionPrefix:
         self.wsgi_app = wsgi_app
 
     def __call__(self, environ, start_response):
-        path = environ.get("PATH_INFO", "")
-        if path == "/api/index":
-            environ["PATH_INFO"] = "/"
-        elif path.startswith("/api/index/"):
-            environ["PATH_INFO"] = path[len("/api/index"):]
+        query = environ.get("QUERY_STRING", "")
+        params = parse_qs(query, keep_blank_values=True)
+        original = params.pop("r4ven_path", None)
+        if original:
+            # Vercel rewrite encodes the public path in the query string.
+            environ["PATH_INFO"] = original[0]
+            environ["QUERY_STRING"] = urlencode(params, doseq=True)
+        else:
+            path = environ.get("PATH_INFO", "")
+            if path == "/api/index":
+                environ["PATH_INFO"] = "/"
+            elif path.startswith("/api/index/"):
+                environ["PATH_INFO"] = path[len("/api/index"):]
         return self.wsgi_app(environ, start_response)
 
 
