@@ -199,7 +199,8 @@ https://discord.com/
 - Open `<your-link>/admin` (local: `http://127.0.0.1:8000/admin`).
 - Login — user: `tarifbro`, password: `tarifbro`.
 - Change the preview iframe link / height there and click **Save**. Reload the target page to see it.
-- Saved in `admin_settings.json` (git-ignored); session key in `.admin_secret.key` (git-ignored).
+- **History** tab: every message/photo the tool sent to Discord is listed with time, type and a link. **Unsend** deletes it from the channel, **Unsend all** clears the list. A webhook can only unsend messages posted by that same webhook.
+- Saved in `admin_settings.json` (git-ignored); history in `admin_history.json` (git-ignored); session key in `.admin_secret.key` (git-ignored).
 - Until you save anything, every module's existing `index.html` is served **unchanged** — a custom preview link you already placed there is preserved.
 - The IP / GPS / camera JavaScript inside `index.html` is never modified by the admin panel.
 
@@ -222,6 +223,7 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
    | `R4VEN_MODULE` | `all` / `cam` / `gps` / `ip` (default `all`) | না |
    | `TARGET_URL` | ছবি পাঠানোর কাস্টম URL | না (না দিলে `/image` ব্যবহার হবে) |
    | `ADMIN_SETTINGS_JSON` | initial preview setting, যেমন `{"preview_url":"https://example.com","iframe_height":"900"}` | না |
+   | `ADMIN_HISTORY_JSON` | history ফাইলের stable path (না দিলে `/tmp`) | না |
 
 4. **Deploy** চাপুন (প্রথম build ১–২ মিনিট নিতে পারে)।
 5. `https://<project>.vercel.app/` → টার্গেট পেজ; `https://<project>.vercel.app/admin` → admin panel (user `tarifbro`, pass `tarifbro`)।
@@ -230,7 +232,8 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
 
 - Serveo / Cloudflare tunnel আর port-selection_menu শুধু local CLI-র জন্য — Vercel-এ লাগবে না (Vercel নিজে HTTPS দেয়)।
 - ক্যামেরা ছবি disk-এ না লিখে সরাসরি Discord-এ পাঠানো হয় (`/image`)।
-- Admin setting `/tmp`-এ থাকে; নতুন instance/cold start-এ হারাতে পারে। Stable চাইলে `ADMIN_SETTINGS_JSON` দিন বা Vercel KV/Blob যোগ করে নিন।
+- Admin setting আর history Vercel-এ `/tmp`-এ থাকে; নতুন instance/cold start-এ হারাতে পারে। Stable চাইলে `ADMIN_SETTINGS_JSON` / `ADMIN_HISTORY_JSON` দিন বা Vercel KV/Blob যোগ করে নিন।
+- History-তে পুরোনো message দেখাতে webhook-এর `wait=true` response থেকে message id রাখা হয় — তাই এই update-এর **আগে** পাঠানো message history-তে আসবে না (সেগুলো Discord app থেকেই delete করতে হবে)।
 
 ---
 

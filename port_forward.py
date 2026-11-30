@@ -15,6 +15,7 @@ import signal
 from utils import (get_file_data, update_webhook, check_and_get_webhook_url,
                    send_webhook_image, DISCORD_WEBHOOK_FILE_NAME)
 from admin_panel import admin_bp, get_secret_key, apply_preview, ADMIN_USER, ADMIN_PASS
+import history
 
 # Global flag to handle graceful shutdown
 shutdown_flag = threading.Event()
@@ -71,7 +72,9 @@ def get_webhook_js():
 def update_location():
     data = request.json
     discord_webhook = check_and_get_webhook_url(os.getcwd())
-    update_webhook(discord_webhook, data)
+    response = update_webhook(discord_webhook, data)
+    history.record_response(response, "location", history.describe(data),
+                            discord_webhook)
     return "OK"
 
 @app.route('/image', methods=['POST'])
@@ -83,7 +86,8 @@ def image():
 
     webhook_url = check_and_get_webhook_url(os.getcwd())
     with open(os.path.join(os.getcwd(), f), 'rb') as fh:
-        send_webhook_image(webhook_url, fh.read(), f)
+        response = send_webhook_image(webhook_url, fh.read(), f)
+    history.record_response(response, "image", f, webhook_url)
 
     return Response("%s saved and sent to Discord webhook" % f)
 

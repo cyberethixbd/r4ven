@@ -20,6 +20,9 @@ from string import Template
 
 from flask import Blueprint, Response, redirect, request, session
 
+import history
+from utils import unsend_webhook_message
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(BASE_DIR, "admin_settings.json")
 SECRET_FILE = os.path.join(BASE_DIR, ".admin_secret.key")
@@ -194,6 +197,24 @@ button.ghost{margin:0;background:#1f2937;color:#e5e7eb;font-weight:500}
 code{color:#93c5fd}
 .top{width:min(520px,94vw);display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
 small{display:block;margin-top:18px;color:#64748b;font-size:.78rem;text-align:center}
+a{color:#38bdf8}
+.top .actions{display:flex;gap:8px;align-items:center}
+.top .actions form{margin:0}
+.btn{display:inline-block;padding:9px 14px;border-radius:9px;background:#38bdf8;color:#04121c;text-decoration:none;font-weight:700}
+a.btn.ghost{background:#1f2937;color:#e5e7eb;font-weight:500}
+.card.wide{width:min(1000px,96vw)}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:.86rem}
+th,td{padding:9px 8px;text-align:left;border-bottom:1px solid #1f2937;vertical-align:middle}
+th{color:#94a3b8;font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}
+td.muted{color:#94a3b8;white-space:nowrap}
+.label{word-break:break-word}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.72rem;background:#1f2937;color:#cbd5e1}
+.pill.image{background:#7c2d12;color:#fed7aa}
+.pill.location{background:#14532d;color:#bbf7d0}
+.thumb{width:56px;height:42px;object-fit:cover;border-radius:6px;border:1px solid #374151;margin-right:8px;vertical-align:middle}
+button.danger{background:#b91c1c;color:#fff;margin:0;padding:7px 12px;font-size:.8rem}
+button.danger:hover{background:#dc2626}
+.inline{display:inline}
 </style>"""
 
 LOGIN_PAGE = Template(
@@ -216,9 +237,10 @@ DASHBOARD_PAGE = Template(
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>R4VEN · Admin</title>$style</head><body>"
     "<div class='top'><h1>R4VEN Admin Panel</h1>"
+    "<div class='actions'><a class='btn ghost' href='/admin/history'>History</a>"
     "<form method='post' action='/admin/logout'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
-    "<button class='ghost' type='submit'>Logout</button></form></div>"
+    "<button class='ghost' type='submit'>Logout</button></form></div></div>"
     "<div class='card'><h2>Preview customization</h2>"
     "<p class='sub'>Ekhane shudhu iframe preview link (ar height) badla hoy. "
     "IP / GPS / camera collection JS onek same thakbe.</p>$message"
@@ -232,6 +254,96 @@ DASHBOARD_PAGE = Template(
     "<div class='hint'>Saved setting <code>admin_settings.json</code>-e thake. "
     "Target page reload korlei naya link dekha jabe.</div></div></body></html>"
 )
+
+
+HISTORY_PAGE = Template(
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>R4VEN · Channel History</title>$style</head><body>"
+    "<div class='top' style='width:min(1000px,96vw)'><h1>Channel History</h1>"
+    "<div class='actions'><a class='btn ghost' href='/admin/dashboard'>Dashboard</a>"
+    "<form method='post' action='/admin/logout'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<button class='ghost' type='submit'>Logout</button></form></div></div>"
+    "<div class='card wide'><h2>Sent messages &amp; photos</h2>"
+    "<p class='sub'>Ei panel theke tool je message/photo pathiyeche segulo dekha jabe, "
+    "ar <b>Unsend</b> diye Discord channel theke delete kora jabe. "
+    "Shudhu ei webhook nijei pathano message unsend korte parbe. "
+    "History <code>admin_history.json</code>-e thake; Vercel-e /tmp ephemeral.</p>$message$rows"
+    "</div></body></html>"
+)
+
+
+def _message_link(entry: dict) -> str:
+    channel = entry.get("channel_id") or ""
+    message = entry.get("message_id") or ""
+    if not channel or not message:
+        return ""
+    guild = entry.get("guild_id") or "@me"
+    return f"https://discord.com/channels/{guild}/{channel}/{message}"
+
+
+def _render_history(message: str = "") -> str:
+    entries = history.load()
+    csrf = _csrf()
+    if not entries:
+        rows = ("<div class='hint'>Ekhono kono message pathano hoyni. "
+                "Target link khulle ekhane history joma hobe.</div>")
+    else:
+        body = []
+        for entry in entries:
+            kind = html.escape(str(entry.get("kind") or "message"))
+            label = html.escape(str(entry.get("label") or ""))
+            ts = html.escape(str(entry.get("ts") or ""))
+            thumb = str(entry.get("thumb") or "")
+            thumb_html = ""
+            if thumb.startswith(("http://", "https://")):
+                thumb_html = ("<img class='thumb' alt='' src='%s'>"
+                              % html.escape(thumb, quote=True))
+            link = _message_link(entry)
+            link_html = ("<a href='%s' target='_blank' rel='noopener'>Open</a>"
+                         % html.escape(link, quote=True)) if link else "<span class='muted'>—</span>"
+            body.append(
+                "<tr><td class='muted'>%s</td>"
+                "<td><span class='pill %s'>%s</span></td>"
+                "<td class='label'>%s%s</td><td>%s</td>"
+                "<td><form class='inline' method='post' action='/admin/history/delete' "
+                "onsubmit=\"return confirm('Ei message/photo Discord theke unsend korben?')\">"
+                "<input type='hidden' name='csrf' value='%s'>"
+                "<input type='hidden' name='id' value='%s'>"
+                "<button class='danger' type='submit'>Unsend</button></form></td></tr>"
+                % (ts, kind, kind, thumb_html, label, link_html, csrf,
+                   html.escape(str(entry.get("id") or ""), quote=True))
+            )
+        rows = (
+            "<table><thead><tr><th>Time</th><th>Type</th><th>Message</th>"
+            "<th>Link</th><th>Action</th></tr></thead><tbody>"
+            + "".join(body) + "</tbody></table>"
+            + "<form method='post' action='/admin/history/clear' "
+            "onsubmit=\"return confirm('Sob message/photo unsend korben?')\">"
+            "<input type='hidden' name='csrf' value='%s'>" % csrf
+            + "<button class='danger' type='submit'>Unsend all</button></form>"
+        )
+    return HISTORY_PAGE.substitute(style=_STYLE, csrf=csrf, message=message,
+                                   rows=rows)
+
+
+def _discord_delete(entry: dict) -> tuple[bool, str]:
+    hook = str(entry.get("webhook") or "")
+    message_id = str(entry.get("message_id") or "")
+    if not hook or not message_id:
+        return False, "Message id/webhook nei — unsend kora jabe na."
+    try:
+        result = unsend_webhook_message(hook, message_id)
+    except Exception as exc:  # noqa: BLE001 - show network error in panel
+        return False, f"Network error: {exc}"
+    if result.status_code in (200, 204):
+        return True, "Message unsent ✅"
+    if result.status_code == 404:
+        return True, "Message already gone ✅"
+    if result.status_code in (401, 403):
+        return False, "Webhook token invalid ba permission nei."
+    return False, f"Discord error {result.status_code}: {getattr(result, 'text', '')[:120]}"
 
 
 def _render_dashboard(message: str = "") -> str:
@@ -289,6 +401,48 @@ def admin_save():
     except (OSError, ValueError) as exc:
         message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
     return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/history", methods=["GET"])
+@login_required
+def admin_history():
+    return _render_history()
+
+
+@admin_bp.route("/admin/history/delete", methods=["POST"])
+@login_required
+def admin_history_delete():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    entry = history.get(request.form.get("id", ""))
+    if not entry:
+        return _render_history("<div class='err'>Entry paoa jayni.</div>")
+    ok, note = _discord_delete(entry)
+    if ok:
+        history.remove(entry["id"])
+        return _render_history(f"<div class='ok'>{html.escape(note)}</div>")
+    return _render_history(f"<div class='err'>{html.escape(note)}</div>")
+
+
+@admin_bp.route("/admin/history/clear", methods=["POST"])
+@login_required
+def admin_history_clear():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    entries = history.load()
+    kept: list[dict] = []
+    deleted = 0
+    for entry in entries:
+        ok, _note = _discord_delete(entry)
+        if ok:
+            deleted += 1
+        else:
+            kept.append(entry)
+    history.replace(kept)
+    msg = f"<div class='ok'>{deleted} ta message unsent hoyeche.</div>"
+    if kept:
+        msg += f"<div class='err'>{len(kept)} ta unsend kora jayni.</div>"
+    return _render_history(msg)
 
 
 @admin_bp.route("/admin/logout", methods=["POST"])

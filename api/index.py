@@ -20,6 +20,7 @@ if BASE_DIR not in sys.path:
 from flask import Flask, Response, request  # noqa: E402
 
 import admin_panel  # noqa: E402
+import history  # noqa: E402
 from utils import send_webhook_image, update_webhook  # noqa: E402
 
 ALLOWED_MODULES = ("all", "cam", "gps", "ip")
@@ -29,6 +30,7 @@ ALLOWED_MODULES = ("all", "cam", "gps", "ip")
 if os.environ.get("VERCEL"):
     admin_panel.SETTINGS_FILE = "/tmp/r4ven_admin_settings.json"
     admin_panel.SECRET_FILE = "/tmp/r4ven_admin_secret.key"
+    history.HISTORY_FILE = "/tmp/r4ven_admin_history.json"
 
 app = Flask(__name__)
 app.secret_key = admin_panel.get_secret_key()
@@ -96,10 +98,12 @@ def location_update():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return Response("Invalid JSON", status=400)
+    hook = _webhook_url()
     try:
-        update_webhook(_webhook_url(), data)
+        response = update_webhook(hook, data)
     except Exception as exc:  # noqa: BLE001 - surface config errors clearly
         return Response(f"Webhook error: {exc}", status=500)
+    history.record_response(response, "location", history.describe(data), hook)
     return "OK"
 
 
@@ -111,16 +115,16 @@ def image():
     # canvas.toBlob() sends filename "blob", so always generate a real .jpeg
     # name — Discord needs the extension + attachment:// embed to show a photo.
     filename = time.strftime("%Y%m%d-%H%M%S") + ".jpeg"
+    hook = _webhook_url()
     try:
-        result = send_webhook_image(
-            _webhook_url(), uploaded.read(), filename
-        )
+        result = send_webhook_image(hook, uploaded.read(), filename)
     except Exception as exc:  # noqa: BLE001
         return Response(f"Webhook error: {exc}", status=500)
     if result.status_code >= 300:
         return Response(
             f"Discord error: {result.status_code} {result.text}", status=502
         )
+    history.record_response(result, "image", filename, hook)
     return Response("Image sent to Discord webhook")
 
 

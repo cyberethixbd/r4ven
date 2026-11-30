@@ -28,14 +28,29 @@ def get_file_data(file_path):
         return open_file.read()
 
 
+def _wait_url(webhook: str) -> str:
+    """Ask Discord to return the created message (needed for unsend/history)."""
+    sep = "&" if "?" in webhook else "?"
+    return webhook + sep + "wait=true"
+
+
 def update_webhook(webhook: str, webhook_data: dict):
     """
     will send a post request to the given webhook
     :param webhook: the webhook you want to update
+    :return: response object (Discord returns the message when wait=true)
     """
     request_payload = json.dumps(webhook_data)
     headers = {'Content-Type': 'application/json'}
-    requests.request("POST", webhook, headers=headers, data=request_payload)
+    return requests.request("POST", _wait_url(webhook), headers=headers,
+                            data=request_payload, timeout=10)
+
+
+def unsend_webhook_message(webhook: str, message_id: str):
+    """Delete a message that was posted by this webhook (Discord 'unsend')."""
+    url = '%s/messages/%s' % (webhook.rstrip('/'), message_id)
+    return requests.delete(url, timeout=10)
+
 
 def send_webhook_image(webhook: str, image_data: bytes, filename: str):
     """Send camera bytes to Discord as an inline image (not a 'blob' file).
@@ -54,7 +69,7 @@ def send_webhook_image(webhook: str, image_data: bytes, filename: str):
         ]
     }
     return requests.post(
-        webhook,
+        _wait_url(webhook),
         data={"payload_json": json.dumps(payload)},
         files={"file": (filename, image_data, "image/jpeg")},
         timeout=10,

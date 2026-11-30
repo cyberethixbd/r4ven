@@ -9,5 +9,6 @@ snapshots/
 *.pyc
 *.js
 admin_settings.json
+admin_history.json
 .admin_secret.key
 dm.py
