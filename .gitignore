@@ -9,3 +9,4 @@
 .admin_secret.key
 admin_settings.json
 admin_settings.json.tmp
+.vercel

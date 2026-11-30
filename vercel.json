@@ -1,8 +1,10 @@
 {
-  "version": 2,
-  "builds": [
-    { "src": "api/index.py", "use": "@vercel/python" }
-  ],
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{venv/**,__pycache__/**,**/__pycache__/**,.git/**,.vercel/**,old_version/**,snapshots/**,**/*.jpeg,*.jpeg,**/*.log,*.log,**/*.pyc,*.pyc,**/*.js,*.js,admin_settings.json,.admin_secret.key,dm.py}"
+    }
+  },
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/index" }
   ]

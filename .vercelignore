@@ -1,10 +1,13 @@
 venv/
 __pycache__/
 .git/
+.vercel/
 old_version/
 snapshots/
 *.jpeg
 *.log
 *.pyc
+*.js
 admin_settings.json
 .admin_secret.key
+dm.py

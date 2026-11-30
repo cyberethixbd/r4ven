@@ -99,6 +99,15 @@ def image():
     return Response("Image sent to Discord webhook")
 
 
+@app.route("/dwebhook.js", methods=["GET"])
+def dwebhook_js():
+    # Local mode serves dwebhook.js as a plain text file containing the webhook
+    # URL. On Vercel the webhook lives in DISCORD_WEBHOOK_URL (server-side), so
+    # keep the script tag happy without exposing the URL to the browser.
+    return Response("// Webhook configured server-side (DISCORD_WEBHOOK_URL)\n",
+                    content_type="application/javascript")
+
+
 @app.route("/get_target", methods=["GET"])
 def get_target():
     target = os.environ.get("TARGET_URL", "").strip()
