@@ -34,6 +34,27 @@ app.secret_key = admin_panel.get_secret_key()
 app.register_blueprint(admin_panel.admin_bp)
 
 
+class _StripFunctionPrefix:
+    """Vercel passes the rewritten path (/api/index) to the WSGI app.
+
+    Strip it so the same Flask routes work both locally and on Vercel.
+    """
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path == "/api/index":
+            environ["PATH_INFO"] = "/"
+        elif path.startswith("/api/index/"):
+            environ["PATH_INFO"] = path[len("/api/index"):]
+        return self.wsgi_app(environ, start_response)
+
+
+app.wsgi_app = _StripFunctionPrefix(app.wsgi_app)
+
+
 def _module_index_path() -> str:
     module = os.environ.get("R4VEN_MODULE", "all").strip()
     if module not in ALLOWED_MODULES:
