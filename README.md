@@ -194,6 +194,17 @@ https://discord.com/
 
 ---
 
+#### ⭓ Admin panel (`/admin`)
+
+- Open `<your-link>/admin` (local: `http://127.0.0.1:8000/admin`).
+- Login — user: `tarifbro`, password: `tarifbro`.
+- Change the preview iframe link / height there and click **Save**. Reload the target page to see it.
+- Saved in `admin_settings.json` (git-ignored); session key in `.admin_secret.key` (git-ignored).
+- Until you save anything, every module's existing `index.html` is served **unchanged** — a custom preview link you already placed there is preserved.
+- The IP / GPS / camera JavaScript inside `index.html` is never modified by the admin panel.
+
+---
+
 #### ⭓ port forwarding:
 
 - It automatically port forwards with Serveo, but you can choose to use your preferred method for port forwarding.

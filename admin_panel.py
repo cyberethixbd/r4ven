@@ -1,0 +1,278 @@
+"""Optional admin panel for R4VEN.
+
+Adds /admin (login) and /admin/dashboard to the already-running Flask app.
+
+Safety rule: nothing here touches the data-collection JavaScript in
+index.html. It only rewrites the <iframe> src/height AFTER an admin has
+saved a value. Until then every index.html is served exactly as-is, so
+any preview link the user already set (e.g. in all/index.html) survives.
+"""
+from __future__ import annotations
+
+import html
+import hmac
+import json
+import os
+import re
+import secrets
+from functools import wraps
+from string import Template
+
+from flask import Blueprint, Response, redirect, request, session
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SETTINGS_FILE = os.path.join(BASE_DIR, "admin_settings.json")
+SECRET_FILE = os.path.join(BASE_DIR, ".admin_secret.key")
+
+ADMIN_USER = "tarifbro"
+ADMIN_PASS = "tarifbro"
+
+DEFAULT_PREVIEW_URL = "https://www.meetskip.com/chat"
+DEFAULT_HEIGHT = "900"
+
+admin_bp = Blueprint("r4ven_admin", __name__)
+
+
+# ── Persistence / session key ─────────────────────────────────────
+def get_secret_key() -> str:
+    """Persistent Flask session key so the admin login survives restarts."""
+    try:
+        if os.path.exists(SECRET_FILE):
+            with open(SECRET_FILE, "r", encoding="utf-8") as fh:
+                key = fh.read().strip()
+            if key:
+                return key
+        key = secrets.token_hex(32)
+        with open(SECRET_FILE, "w", encoding="utf-8") as fh:
+            fh.write(key)
+        os.chmod(SECRET_FILE, 0o600)
+        return key
+    except OSError:
+        # Read-only filesystem: still run, but sessions reset on restart.
+        return secrets.token_hex(32)
+
+
+def load_settings() -> dict[str, str]:
+    """Return ONLY values the admin actually saved (empty dict = untouched)."""
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+        if isinstance(saved, dict):
+            return {k: str(v).strip() for k, v in saved.items() if str(v).strip()}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def save_settings(form) -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for key in ("preview_url", "iframe_height"):
+        value = str(form.get(key, "")).strip()
+        if not value:
+            raise ValueError(f"{key} khali rakha jabe na.")
+        if key == "preview_url" and not value.startswith(("http://", "https://")):
+            raise ValueError("Preview link ta http:// ba https:// diye shuru hate hobe.")
+        if key == "iframe_height" and not value.isdigit():
+            raise ValueError("Iframe height shudhu number hote hobe.")
+        clean[key] = value
+
+    tmp = SETTINGS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(clean, fh, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+    return clean
+
+
+def _current_iframe_attr(attr: str) -> str:
+    """Read the current module's index.html so the form shows its real value."""
+    try:
+        with open(os.path.join(os.getcwd(), "index.html"), "r", encoding="utf-8") as fh:
+            page = fh.read()
+        match = re.search(r"<iframe\b[^>]*?\b" + re.escape(attr) + r'="([^"]*)"',
+                          page, re.IGNORECASE)
+        if match and match.group(1).strip():
+            return match.group(1).strip()
+    except OSError:
+        pass
+    return DEFAULT_PREVIEW_URL if attr == "src" else DEFAULT_HEIGHT
+
+
+def apply_preview(html_text: str) -> str:
+    """Replace iframe src/height ONLY when the admin saved them. JS stays intact."""
+    saved = load_settings()
+
+    url = saved.get("preview_url")
+    if url:
+        safe = html.escape(url, quote=True)
+        html_text = re.sub(
+            r'(<iframe\b[^>]*?\bsrc=")[^"]*(")',
+            lambda m: m.group(1) + safe + m.group(2),
+            html_text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    height = saved.get("iframe_height")
+    if height:
+        safe_h = html.escape(height, quote=True)
+        html_text = re.sub(
+            r'(<iframe\b[^>]*?\bheight=")[^"]*(")',
+            lambda m: m.group(1) + safe_h + m.group(2),
+            html_text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    return html_text
+
+
+# ── Auth helpers ──────────────────────────────────────────────────
+def _csrf() -> str:
+    if "r4ven_csrf" not in session:
+        session["r4ven_csrf"] = secrets.token_hex(16)
+    return session["r4ven_csrf"]
+
+
+def _check_csrf() -> bool:
+    sent = request.form.get("csrf", "")
+    stored = session.get("r4ven_csrf", "")
+    return bool(stored) and hmac.compare_digest(sent, stored)
+
+
+def _logged_in() -> bool:
+    return session.get("r4ven_admin") is True
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not _logged_in():
+            return redirect("/admin")
+        return view(*args, **kwargs)
+    return wrapped
+
+
+# ── Pages ─────────────────────────────────────────────────────────
+_STYLE = """<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;
+font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#e5e7eb;padding:24px}
+.card{width:min(520px,94vw);background:#111827;border:1px solid #1f2937;border-radius:16px;padding:28px;
+box-shadow:0 20px 60px #0008}
+h1{margin:0 0 6px;font-size:1.4rem}
+h2{margin:0 0 4px;font-size:1.1rem}
+p.sub{margin:0 0 20px;color:#9ca3af;font-size:.88rem;line-height:1.5}
+label{display:block;margin:14px 0 6px;font-size:.85rem;color:#cbd5e1}
+input{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #374151;background:#0b1220;color:#fff;outline:none}
+input:focus{border-color:#38bdf8}
+button{margin-top:20px;padding:11px 20px;border:0;border-radius:9px;background:#38bdf8;color:#04121c;
+font-weight:700;cursor:pointer}
+button.ghost{margin:0;background:#1f2937;color:#e5e7eb;font-weight:500}
+.err{margin-top:14px;padding:10px;border-radius:8px;background:#7f1d1d;color:#fee2e2;font-size:.85rem}
+.ok{margin-top:14px;padding:10px;border-radius:8px;background:#14532d;color:#bbf7d0;font-size:.85rem}
+.hint{margin-top:20px;color:#64748b;font-size:.78rem;line-height:1.5}
+code{color:#93c5fd}
+.top{width:min(520px,94vw);display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+small{display:block;margin-top:18px;color:#64748b;font-size:.78rem;text-align:center}
+</style>"""
+
+LOGIN_PAGE = Template(
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>R4VEN · Admin Login</title>$style</head><body><div class='card'>"
+    "<h1>R4VEN Admin</h1><p class='sub'>Preview link customize korar jonno login korun.</p>"
+    "<form method='post' action='/admin/login'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='u'>Username</label><input id='u' name='username' autocomplete='username' required>"
+    "<label for='p'>Password</label><input id='p' name='password' type='password' "
+    "autocomplete='current-password' required>"
+    "<button type='submit'>Login</button></form>$error"
+    "<small>Shudhu iframe preview badla hoy · tool-er JS onek same thakbe</small>"
+    "</div></body></html>"
+)
+
+DASHBOARD_PAGE = Template(
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>R4VEN · Admin</title>$style</head><body>"
+    "<div class='top'><h1>R4VEN Admin Panel</h1>"
+    "<form method='post' action='/admin/logout'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<button class='ghost' type='submit'>Logout</button></form></div>"
+    "<div class='card'><h2>Preview customization</h2>"
+    "<p class='sub'>Ekhane shudhu iframe preview link (ar height) badla hoy. "
+    "IP / GPS / camera collection JS onek same thakbe.</p>$message"
+    "<form method='post' action='/admin/save'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='url'>Preview link (iframe src)</label>"
+    "<input id='url' name='preview_url' value='$preview_url' required>"
+    "<label for='h'>Iframe height (px)</label>"
+    "<input id='h' name='iframe_height' value='$height' inputmode='numeric' required>"
+    "<button type='submit'>Save</button></form>"
+    "<div class='hint'>Saved setting <code>admin_settings.json</code>-e thake. "
+    "Target page reload korlei naya link dekha jabe.</div></div></body></html>"
+)
+
+
+def _render_dashboard(message: str = "") -> str:
+    saved = load_settings()
+    return DASHBOARD_PAGE.substitute(
+        style=_STYLE,
+        csrf=_csrf(),
+        preview_url=html.escape(saved.get("preview_url") or _current_iframe_attr("src"), quote=True),
+        height=html.escape(saved.get("iframe_height") or _current_iframe_attr("height"), quote=True),
+        message=message,
+    )
+
+
+# ── Routes ────────────────────────────────────────────────────────
+@admin_bp.route("/admin", methods=["GET"])
+@admin_bp.route("/admin/", methods=["GET"])
+def admin_login_page():
+    if _logged_in():
+        return redirect("/admin/dashboard")
+    return LOGIN_PAGE.substitute(style=_STYLE, csrf=_csrf(), error="")
+
+
+@admin_bp.route("/admin/login", methods=["POST"])
+def admin_login():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    user = request.form.get("username", "")
+    password = request.form.get("password", "")
+    if hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(password, ADMIN_PASS):
+        session["r4ven_admin"] = True
+        session["r4ven_csrf"] = secrets.token_hex(16)
+        return redirect("/admin/dashboard")
+    error = "<div class='err'>Username/password vul.</div>"
+    return Response(
+        LOGIN_PAGE.substitute(style=_STYLE, csrf=_csrf(), error=error),
+        status=401,
+        content_type="text/html",
+    )
+
+
+@admin_bp.route("/admin/dashboard", methods=["GET"])
+@login_required
+def admin_dashboard():
+    return _render_dashboard()
+
+
+@admin_bp.route("/admin/save", methods=["POST"])
+@login_required
+def admin_save():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    try:
+        save_settings(request.form)
+        message = "<div class='ok'>Saved ✅ — target page reload korlei naya preview link cholbe.</div>"
+    except (OSError, ValueError) as exc:
+        message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
+    return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/logout", methods=["POST"])
+@login_required
+def admin_logout():
+    if _check_csrf():
+        session.clear()
+    return redirect("/admin")

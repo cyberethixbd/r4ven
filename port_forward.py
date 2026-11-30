@@ -12,7 +12,8 @@ import time
 from flaredantic import FlareTunnel, FlareConfig
 from flask import Flask, request, Response, send_from_directory
 import signal
-from utils import get_file_data, update_webhook, check_and_get_webhook_url
+from utils import get_file_data, update_webhook, check_and_get_webhook_url, DISCORD_WEBHOOK_FILE_NAME
+from admin_panel import admin_bp, get_secret_key, apply_preview, ADMIN_USER, ADMIN_PASS
 
 # Global flag to handle graceful shutdown
 shutdown_flag = threading.Event()
@@ -31,6 +32,10 @@ else:
     R = G = C = W = Y = M = B = ''
 
 app = Flask(__name__)
+
+# Admin panel (/admin) — alada module; existing routes onek same.
+app.secret_key = get_secret_key()
+app.register_blueprint(admin_bp)
 
 parser = argparse.ArgumentParser(
     description="R4VEN - Track device location, and IP address, and capture a photo with device details.",
@@ -52,6 +57,7 @@ def get_website():
     html_data = ""
     try:
         html_data = get_file_data(HTML_FILE_NAME)
+        html_data = apply_preview(html_data)  # admin panel-e set kora preview link
     except FileNotFoundError:
         pass
     return Response(html_data, content_type="text/html")
@@ -123,6 +129,7 @@ def run_tunnel():
         )
         with FlareTunnel(config) as tunnel:
             print(f"{G}[+] Flask app available at: {C}{tunnel.tunnel_url}{W}")
+            print(f"{G}[+] Admin panel: {C}{tunnel.tunnel_url.rstrip('/')}/admin {W}(user: {ADMIN_USER} / pass: {ADMIN_PASS})")
             
             # Keep the main thread running to monitor the shutdown flag
             while not shutdown_flag.is_set():
@@ -149,6 +156,7 @@ def start_port_forwarding():
                         f"\n{M}[+] {C}Send This URL To Target: {G}{url}{W}\n {R}Don't close this window!{W}")
                     print(formatted_url_message)
                     logging.info(formatted_url_message)
+                    print(f"{G}[+] Admin panel: {C}{url.rstrip('/')}/admin {W}(user: {ADMIN_USER} / pass: {ADMIN_PASS})")
                     url_printed = True
                 elif not should_exclude_line(line):
                     logging.info(line)

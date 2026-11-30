@@ -6,6 +6,7 @@ import logging
 from utils import get_file_data, update_webhook, check_and_get_webhook_url
 from banner import print_banners
 from port_forward import run_tunnel, start_port_forwarding, ask_port_forwarding, shutdown_flag, run_flask, args, get_file_data, is_port_available
+from admin_panel import ADMIN_USER, ADMIN_PASS
 
 # Set up logging
 log_file = "r4ven.log"
@@ -79,6 +80,7 @@ def main():
     # Start Flask server
     start_message = f"{G}[+] {C}Flask server started! Running on {W}http://127.0.0.1:{args.port}/{W}"
     print(f"\n{start_message}\n")
+    print(f"{G}[+] Admin panel: {C}http://127.0.0.1:{args.port}/admin {W}(user: {ADMIN_USER} / pass: {ADMIN_PASS})")
     logging.info(start_message)
 
     run_flask(folder_name)

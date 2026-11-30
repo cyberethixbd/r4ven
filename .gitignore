@@ -4,3 +4,8 @@
 *.jpeg
 *.log
 *.pyc
+
+# Admin panel local state (session secret + saved preview link)
+.admin_secret.key
+admin_settings.json
+admin_settings.json.tmp
