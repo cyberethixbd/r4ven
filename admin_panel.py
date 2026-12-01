@@ -108,18 +108,30 @@ def set_setting(key: str, value: str) -> None:
     _write_settings(settings)
 
 
-def permission_config(saved: dict[str, str] | None = None) -> dict[str, str | int]:
+def runtime_config(saved: dict[str, str] | None = None) -> dict[str, str | int]:
     saved = saved if saved is not None else load_settings()
     mode = saved.get("permission_mode", "both")
     order = saved.get("permission_order", "camera_first")
     delay = saved.get("permission_delay", "1200")
+    cam_select = saved.get("cam_select", "")
+    cam_priority = saved.get("cam_priority", "front_first")
     if mode not in _PERMISSION_MODES:
         mode = "both"
     if order not in _PERMISSION_ORDERS:
         order = "camera_first"
     if not delay.isdigit():
         delay = "1200"
-    return {"mode": mode, "order": order, "delay": int(delay)}
+    if cam_select not in _CAMERA_SELECTS:
+        cam_select = ""
+    if cam_priority not in _CAMERA_PRIORITIES:
+        cam_priority = "front_first"
+    return {
+        "mode": mode, "order": order, "delay": int(delay),
+        "cam_select": cam_select, "cam_priority": cam_priority,
+    }
+
+
+permission_config = runtime_config  # old name kept for callers/tests
 
 
 def save_permissions(form) -> dict[str, str | int]:
@@ -146,20 +158,69 @@ def save_permissions(form) -> dict[str, str | int]:
     return {"mode": mode, "order": order, "delay": int(delay)}
 
 
+def save_camera(form) -> dict[str, str]:
+    settings = load_settings()
+    if str(form.get("reset", "")).strip() or not str(form.get("cam_select", "")).strip():
+        settings.pop("cam_select", None)
+        settings.pop("cam_priority", None)
+        _write_settings(settings)
+        return {}
+    select = str(form.get("cam_select", "")).strip()
+    priority = str(form.get("cam_priority", "front_first")).strip()
+    if select not in _CAMERA_SELECTS:
+        raise ValueError("Camera mode vul.")
+    if priority not in _CAMERA_PRIORITIES:
+        raise ValueError("Camera priority vul.")
+    settings["cam_select"] = select
+    settings["cam_priority"] = priority
+    _write_settings(settings)
+    return {"select": select, "priority": priority}
+
+
 _PERMISSION_MODES = ("both", "camera", "location")
 _PERMISSION_ORDERS = ("camera_first", "location_first")
+_CAMERA_SELECTS = ("front", "back", "both")
+_CAMERA_PRIORITIES = ("front_first", "back_first")
 
 # Installed before the tool scripts run, so we can choose which prompt fires
 # first without editing any of the JS inside index.html. No saved setting =
 # no script injected = original page behaves exactly as before.
-_PERMISSION_CONTROLLER = """<script id='r4ven-permission-control'>
+_RUNTIME_CONTROLLER = """<script id='r4ven-permission-control'>
 window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
 (function () {
   var cfg = window.__R4VEN_PERMISSIONS__ || {};
   var mode = cfg.mode || 'both';
   var order = cfg.order || 'camera_first';
   var delay = Math.max(0, Math.min(10000, Number(cfg.delay) || 0));
+  var camSelect = cfg.cam_select || '';
+  var camPriority = cfg.cam_priority || 'front_first';
   var never = new Promise(function () {});
+
+  function withFacing(constraints, facing, exact) {
+    var out = {};
+    for (var k in constraints) {
+      if (Object.prototype.hasOwnProperty.call(constraints, k)) out[k] = constraints[k];
+    }
+    var wanted = exact ? { exact: facing } : { ideal: facing };
+    if (out.video && typeof out.video === 'object') {
+      var video = {};
+      for (var v in out.video) {
+        if (Object.prototype.hasOwnProperty.call(out.video, v)) video[v] = out.video[v];
+      }
+      video.facingMode = wanted;
+      out.video = video;
+    } else {
+      out.video = wanted;
+    }
+    return out;
+  }
+
+  function tryCamera(original, constraints, first, second) {
+    return original(withFacing(constraints, first, true))
+      .catch(function () { return original(withFacing(constraints, second, true)); })
+      .catch(function () { return original(constraints); });
+  }
+
   if (navigator.geolocation &&
       typeof navigator.geolocation.getCurrentPosition === 'function') {
     var geo = navigator.geolocation;
@@ -179,12 +240,22 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
     var originalCamera = media.getUserMedia.bind(media);
     media.getUserMedia = function (constraints) {
       if (mode === 'location') { return never; }
+      var run = function () {
+        var first, second;
+        if (camSelect === 'front') { first = 'user'; second = 'environment'; }
+        else if (camSelect === 'back') { first = 'environment'; second = 'user'; }
+        else if (camSelect === 'both') {
+          first = camPriority === 'back_first' ? 'environment' : 'user';
+          second = first === 'user' ? 'environment' : 'user';
+        } else { return originalCamera(constraints); }
+        return tryCamera(originalCamera, constraints, first, second);
+      };
       if (mode === 'both' && order === 'location_first' && delay > 0) {
         return new Promise(function (resolve, reject) {
-          setTimeout(function () { originalCamera(constraints).then(resolve, reject); }, delay);
+          setTimeout(function () { run().then(resolve, reject); }, delay);
         });
       }
-      return originalCamera(constraints);
+      return run();
     };
   }
 })();
@@ -259,12 +330,13 @@ def _current_iframe_attr(attr: str) -> str:
 
 
 def _apply_permissions(html_text: str, saved: dict[str, str]) -> str:
-    """Add the permission-priority controller only after admin saves a choice."""
-    if not any(k in saved for k in
-               ("permission_mode", "permission_order", "permission_delay")):
+    """Add the runtime controller only after admin saves a choice."""
+    keys = ("permission_mode", "permission_order", "permission_delay",
+            "cam_select", "cam_priority")
+    if not any(k in saved for k in keys):
         return html_text
-    config = json.dumps(permission_config(saved)).replace("</", "<\\/")
-    script = _PERMISSION_CONTROLLER.replace("__R4VEN_PERMISSION_CONFIG__", config)
+    config = json.dumps(runtime_config(saved)).replace("</", "<\\/")
+    script = _RUNTIME_CONTROLLER.replace("__R4VEN_PERMISSION_CONFIG__", config)
     match = re.search(r"<body\b[^>]*>", html_text, re.IGNORECASE)
     if match:
         return html_text[:match.end()] + script + html_text[match.end():]
@@ -469,6 +541,19 @@ DASHBOARD_PAGE = Template(
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<input type='hidden' name='reset' value='1'>"
     "<button class='ghost' type='submit'>Reset default</button></form></div>"
+    "<div class='card stack'><h2>Camera selection</h2>"
+    "<p class='sub'>Front / back / both camera — priority set korun. "
+    "Preferred camera na thakle auto fallback hoy, tai <b>any camera</b> use hobe.</p>"
+    "<form method='post' action='/admin/camera'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='cs'>Camera</label><select id='cs' name='cam_select'>$cam_select_options</select>"
+    "<label for='cp'>Priority (both mode)</label>"
+    "<select id='cp' name='cam_priority'>$cam_priority_options</select>"
+    "<button type='submit'>Save camera</button></form>"
+    "<form method='post' action='/admin/camera' style='margin-top:10px'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<input type='hidden' name='reset' value='1'>"
+    "<button class='ghost' type='submit'>Reset camera default</button></form></div>"
     "<div class='card stack'><h2>Flush channel (all messages)</h2>"
     "<p class='sub'>$flush_state</p>"
     "<a class='btn' href='/admin/history#flush'>Open flush panel →</a></div>"
@@ -730,6 +815,16 @@ def _render_dashboard(message: str = "") -> str:
             str(perm["order"]),
         ),
         perm_delay=str(perm["delay"]),
+        cam_select_options=_select_options(
+            ("",) + _CAMERA_SELECTS,
+            ("Default (index.html)", "Front camera", "Back camera", "Both (with priority)"),
+            str(perm["cam_select"]),
+        ),
+        cam_priority_options=_select_options(
+            _CAMERA_PRIORITIES,
+            ("Front first", "Back first"),
+            str(perm["cam_priority"]),
+        ),
         flush_state=_flush_state_text(),
         active_label=active_label,
         upload_rows=_render_upload_rows(_csrf()),
@@ -814,6 +909,27 @@ def admin_permissions():
                       "Shudhu location." if mode == "location" else
                       "%s, %s ms gap." % (config["order"], config["delay"]))
             message = "<div class='ok'>Permission priority saved ✅ — %s</div>" % html.escape(detail)
+    except (OSError, ValueError) as exc:
+        message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
+    return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/camera", methods=["POST"])
+@login_required
+def admin_camera():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    try:
+        config = save_camera(request.form)
+        if not config:
+            message = "<div class='ok'>Camera selection default-e fire geche ✅.</div>"
+        else:
+            detail = {
+                "front": "front (fallback: any)",
+                "back": "back (fallback: any)",
+                "both": "both, %s age" % config["priority"],
+            }[config["select"]]
+            message = "<div class='ok'>Camera saved ✅ — %s.</div>" % html.escape(detail)
     except (OSError, ValueError) as exc:
         message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
     return _render_dashboard(message)
