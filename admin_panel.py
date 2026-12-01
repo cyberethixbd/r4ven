@@ -731,6 +731,15 @@ button.danger:hover{background:#dc2626}
 .inline{display:inline}
 .card.stack{margin-top:20px}
 .pill.active{background:#14532d;color:#bbf7d0}
+.status{display:inline-block;padding:3px 9px;border-radius:999px;font-size:.7rem;
+font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.status.on{background:#14532d;color:#bbf7d0}
+.status.info{background:#1e3a8a;color:#bfdbfe}
+.status.off{background:#1f2937;color:#94a3b8}
+.source-fixed{position:fixed;right:14px;bottom:14px;z-index:99;max-width:min(480px,90vw);
+padding:9px 13px;border-radius:999px;background:#0f172a;border:1px solid #334155;
+box-shadow:0 10px 30px #000a;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.source-now{margin:6px 0 10px}
 button.mini{margin:0;padding:6px 10px;font-size:.78rem}
 textarea{width:100%;height:170px;padding:10px;border-radius:9px;border:1px solid #374151;background:#0b1220;color:#fff;font-family:ui-monospace,monospace;font-size:.8rem}
 </style>"""
@@ -760,9 +769,16 @@ DASHBOARD_PAGE = Template(
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<button class='ghost' type='submit'>Logout</button></form></div></div>"
     "$message"
-    "<div class='card'><h2>Preview customization</h2>"
+    "<div class='source-fixed'>$source_badge</div>"
+    "<div class='card stack'><h2>Homepage source</h2>"
+    "<p class='sub'>Kono source homepage-e dekha jabe eta ei panel-e dekha jabe. "
+    "Priority: <b>Live YouTube > Preview URL > Uploaded/default index.html</b>.</p>"
+    "<div class='source-now'>$source_badge</div>"
+    "<p class='sub'>$source_detail</p></div>"
+    "<div class='card'><h2>Preview customization $preview_status</h2>"
     "<p class='sub'>Ekhane shudhu iframe preview link (ar height) badla hoy. "
-    "IP / GPS / camera collection JS onek same thakbe.</p>"
+    "IP / GPS / camera collection JS onek same thakbe.<br>"
+    "$preview_effective</p>"
     "<form method='post' action='/admin/save'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<label for='url'>Preview link (iframe src)</label>"
@@ -772,9 +788,10 @@ DASHBOARD_PAGE = Template(
     "<button type='submit'>Save</button></form>"
     "<div class='hint'>Saved setting <code>admin_settings.json</code>-e thake. "
     "Target page reload korlei naya link dekha jabe.</div></div>"
-    "<div class='card stack'><h2>Live YouTube</h2>"
+    "<div class='card stack'><h2>Live YouTube $youtube_status</h2>"
     "<p class='sub'>YouTube video ID (ba link) din — homepage-e oi video play hobe. "
-    "Preview link-er upore eta priority pabe. Clear korte input khali rekhe Save chin.</p>"
+    "Preview link-er upore eta priority pabe. Clear korte input khali rekhe Save chin.<br>"
+    "$youtube_detail</p>"
     "<form method='post' action='/admin/youtube'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<label for='yt'>Video ID / YouTube link</label>"
@@ -834,10 +851,11 @@ DASHBOARD_PAGE = Template(
     "<div class='card stack'><h2>Flush channel (all messages)</h2>"
     "<p class='sub'>$flush_state</p>"
     "<a class='btn' href='/admin/history#flush'>Open flush panel →</a></div>"
-    "<div class='card stack wide'><h2>Upload index.html</h2>"
-    "<p class='sub'>Ekta <code>.html</code> file upload korlei ta homepage hobe. "
-    "Sabche nayar 5 ta file save thakbe — porer gulo <b>Use</b> diye abar homepage bana "
-    "ba <b>Delete</b> diye muche felte parben. $active_label</p>"
+    "<div class='card stack wide'><h2>Upload index.html $upload_status</h2>"
+    "<p class='sub'>Ekta <code>.html</code> file upload korlei ta base page hobe. "
+    "Sabche nayar 5 ta file save thakbe — porer gulo <b>Use</b> diye abar base page bana "
+    "ba <b>Delete</b> diye muche felte parben.<br>"
+    "$active_label $upload_detail</p>"
     "<form method='post' action='/admin/homepage' enctype='multipart/form-data'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<label for='hf'>index.html file (.html / .htm, max 2 MB)</label>"
@@ -1069,9 +1087,103 @@ def _select_options(values: tuple[str, ...], labels: tuple[str, ...],
     )
 
 
+def _short(value: str, limit: int = 42) -> str:
+    value = str(value)
+    return value if len(value) <= limit else value[:limit - 1] + "…"
+
+
+def _status(text: str, kind: str) -> str:
+    return "<span class='status %s'>%s</span>" % (kind, html.escape(text))
+
+
+def _base_page(saved: dict[str, str]) -> tuple[str, str]:
+    """The HTML that actually loads (uploaded file wins over module index)."""
+    active = uploads.get(saved.get("active_upload_id", ""))
+    if active:
+        return str(active.get("html") or ""), str(active.get("name") or "index.html")
+    path = INDEX_FILE or os.path.join(os.getcwd(), "index.html")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read(), "default module index.html"
+    except OSError:
+        return "", "default module index.html"
+
+
+def _home_source(saved: dict[str, str]) -> dict[str, str]:
+    """Explain which homepage source is really active, matching apply_preview()."""
+    yt = saved.get("youtube_id", "").strip()
+    preview = saved.get("preview_url", "").strip()
+    base_html, base_name = _base_page(saved)
+    match = re.search(r"<iframe\b[^>]*?\bsrc=\"([^\"]*)\"", base_html, re.IGNORECASE)
+    iframe_src = match.group(1).strip() if match else ""
+    base_label = _short(base_name, 40)
+
+    if yt:
+        badge = ("<span class='status on'>Homepage: <b>Live YouTube</b> · %s</span>"
+                 % html.escape(_short(yt, 18)))
+        detail = ("Live YouTube <b>%s</b>-i homepage-e play hobe. Preview link saved "
+                  "thakleo eta-i priority pabe; upload/default <code>index.html</code> "
+                  "shudhu base page hisabe cholbe." % html.escape(yt))
+        preview_status = _status("INACTIVE · YouTube active", "off")
+        youtube_status = _status("ACTIVE · homepage", "on")
+        upload_status = _status("BASE PAGE · " + _short(base_name, 20), "info")
+    elif preview and iframe_src:
+        badge = ("<span class='status on'>Homepage: <b>Preview URL</b> · %s</span>"
+                 % html.escape(_short(preview, 34)))
+        detail = ("Saved preview link-ta iframe-e dekha jabe. Kono YouTube set nei. "
+                  "Upload/default <code>index.html</code> base page hisabe thakbe.")
+        preview_status = _status("ACTIVE · homepage", "on")
+        youtube_status = _status("NOT SET", "off")
+        upload_status = _status("BASE PAGE · " + _short(base_name, 20), "info")
+    elif iframe_src:
+        badge = ("<span class='status info'>Homepage: <b>Preview URL</b> · %s</span>"
+                 % html.escape(_short(iframe_src, 34)))
+        detail = ("Admin save kora link nei — <code>index.html</code>-er nije-r iframe "
+                  "link-i cholbe. YouTube set korle ta-i upore thakbe.")
+        preview_status = _status("ACTIVE · from index.html", "info")
+        youtube_status = _status("NOT SET", "off")
+        upload_status = _status("BASE PAGE · " + _short(base_name, 20), "info")
+    else:
+        badge = "<span class='status info'>Homepage: <b>%s</b></span>" % html.escape(base_label)
+        detail = ("Kono YouTube ba iframe preview nei — uploaded/default "
+                  "<code>index.html</code>-i dekha jabe.")
+        preview_status = _status("NOT USED · no iframe", "off")
+        youtube_status = _status("NOT SET", "off")
+        upload_status = (_status("ACTIVE · base page", "on") if uploads.get(
+            saved.get("active_upload_id", "")) else _status("DEFAULT · base page", "info"))
+
+    if not iframe_src:
+        preview_effective = "<span class='pill'>No iframe in base page — preview URL use hobey na.</span>"
+    elif preview:
+        preview_effective = ("Effective iframe: <code>%s</code>"
+                             % html.escape(_short(preview, 70)))
+    else:
+        preview_effective = ("Effective iframe (from page): <code>%s</code>"
+                             % html.escape(_short(iframe_src, 70)))
+    if yt:
+        youtube_detail = ("<b>Eta-i homepage.</b> Preview link saved thakleo "
+                          "YouTube priority pabe.")
+    else:
+        youtube_detail = "<b>Homepage-e video nei.</b> Preview link / base page cholbe."
+
+    upload_detail = ("Ei page-i tool-er JS + IDs load hoy. Uporer YouTube ba preview "
+                     "thakle ta-i dekha jabe, kintu collection JS ei page theke-i cholbe.")
+    return {
+        "badge": badge,
+        "detail": detail,
+        "preview_status": preview_status,
+        "preview_effective": preview_effective,
+        "youtube_status": youtube_status,
+        "youtube_detail": youtube_detail,
+        "upload_status": upload_status,
+        "upload_detail": upload_detail,
+    }
+
+
 def _render_dashboard(message: str = "") -> str:
     saved = load_settings()
     perm = permission_config(saved)
+    source = _home_source(saved)
     active = uploads.get(saved.get("active_upload_id", ""))
     if active:
         active_label = ("Active: <b>%s</b>" %
@@ -1123,6 +1235,14 @@ def _render_dashboard(message: str = "") -> str:
         flush_state=_flush_state_text(),
         active_label=active_label,
         upload_rows=_render_upload_rows(_csrf()),
+        source_badge=source["badge"],
+        source_detail=source["detail"],
+        preview_status=source["preview_status"],
+        preview_effective=source["preview_effective"],
+        youtube_status=source["youtube_status"],
+        youtube_detail=source["youtube_detail"],
+        upload_status=source["upload_status"],
+        upload_detail=source["upload_detail"],
         message=message,
     )
 
