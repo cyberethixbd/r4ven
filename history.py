@@ -23,7 +23,15 @@ def _path() -> str:
     return os.environ.get("ADMIN_HISTORY_JSON", "").strip() or HISTORY_FILE
 
 
+def enabled() -> bool:
+    """On Vercel nothing about targets is stored — only admin settings stay."""
+    return not (os.environ.get("VERCEL", "").strip()
+                or os.environ.get("R4VEN_NO_PERSIST", "").strip())
+
+
 def load() -> list[dict]:
+    if not enabled():
+        return []
     try:
         with open(_path(), "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -35,6 +43,8 @@ def load() -> list[dict]:
 
 
 def _write(entries: list[dict]) -> None:
+    if not enabled():
+        return
     path = _path()
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -56,9 +66,10 @@ def record(kind: str, label: str, message_id: str, webhook: str,
         "webhook": webhook,
     }
     with _lock:
-        entries = load()
-        entries.insert(0, entry)
-        _write(entries)
+        if enabled():
+            entries = load()
+            entries.insert(0, entry)
+            _write(entries)
     return entry
 
 
@@ -81,6 +92,8 @@ def replace(entries: list[dict]) -> None:
 
 def record_response(response, kind: str, label: str, webhook: str) -> dict | None:
     """Record a Discord response if it contains a message id (wait=true)."""
+    if not enabled():
+        return None
     try:
         data = response.json()
     except (AttributeError, ValueError):

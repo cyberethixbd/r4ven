@@ -202,6 +202,8 @@ https://discord.com/
 - **Live YouTube**: paste an 11-character video ID (or a `youtu.be` / `youtube.com` link) and save — that video plays on the homepage (inline in the existing iframe; if an uploaded page has no iframe, a player is added without touching its JS). Clear the field and save to go back to the preview link.
 - **Permission priority**: choose **Camera first** / **Location first** (with a configurable gap in ms), **Only camera**, **Only location**, or **Reset default**. This installs a tiny controller before the tool scripts so no JS inside `index.html` is edited; until you save a choice the page is served unchanged.
 - **Camera selection**: choose **Front**, **Back**, or **Both (with priority: front first / back first)**. If the preferred camera is missing, the controller automatically falls back to the other camera and then to any available camera, so capture still works. **Reset camera default** restores the original `facingMode: "user"` from `index.html`.
+- **Both + alternate = on**: every capture switches front → back → front → back … and each frame is sent to Discord, so old frames never sit on the server.
+- **No target data on the host**: images go directly to Discord (never written to disk). On Vercel no image/text/IP/location history is stored at all — only the settings you save in the admin panel (in `/tmp`). Set `R4VEN_NO_PERSIST=1` to apply the same rule locally.
 - **Upload index.html**: upload any `.html` / `.htm` file (max 2 MB) — it immediately becomes the homepage. The **last 5** uploads are kept; each can be made active again with **Use** or removed with **Delete**. **Use default module page** restores the original `index.html`.
 - **History** tab: every message/photo the tool sent to Discord is listed with time, type and a link. **Unsend** deletes it from the channel, **Unsend all** clears the list. A webhook can only unsend messages posted by that same webhook.
 - **Flush channel** button (History tab-এর নিচে): password দিয়ে confirm করলে পুরো channel-এর message delete হয়। এটি শুধু `DISCORD_BOT_TOKEN` + `DISCORD_CHANNEL_ID` থাকলে **সব** message মুছতে পারে (bot-এ `Manage Messages` permission লাগবে); না থাকলে webhook দিয়ে শুধু tool-এর পাঠানো message গুলো মুছে।
@@ -241,9 +243,10 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
 
 - Serveo / Cloudflare tunnel আর port-selection_menu শুধু local CLI-র জন্য — Vercel-এ লাগবে না (Vercel নিজে HTTPS দেয়)।
 - ক্যামেরা ছবি disk-এ না লিখে সরাসরি Discord-এ পাঠানো হয় (`/image`)।
-- Admin setting আর history Vercel-এ `/tmp`-এ থাকে; নতুন instance/cold start-এ হারাতে পারে। Stable চাইলে `ADMIN_SETTINGS_JSON` / `ADMIN_HISTORY_JSON` দিন বা Vercel KV/Blob যোগ করে নিন।
+- Admin setting আর uploaded index.html শুধু Vercel-এ `/tmp`-এ থাকে; history থাকে না। Stable চাইলে `ADMIN_SETTINGS_JSON` / `ADMIN_UPLOADS_JSON` দিন বা Vercel KV/Blob যোগ করে নিন.
 - Uploaded `index.html` (last 5) ar live YouTube setting o `/tmp`-e thake; naya instance-e harate pare. Stable chainle `ADMIN_UPLOADS_JSON` / `ADMIN_SETTINGS_JSON` use korun.
-- History-তে পুরোনো message দেখাতে webhook-এর `wait=true` response থেকে message id রাখা হয় — তাই এই update-এর **আগে** পাঠানো message history-তে আসবে না (সেগুলো Discord app থেকেই delete করতে হবে)।
+- Vercel-এ `/location_update` / `/image` থেকে কোনো image, text বা IP history লেখা হয় না — Discord-এ শুধু message/cloud attachment থাকে।
+- Local mode-এ history-তে পুরোনো message দেখাতে webhook-এর `wait=true` response থেকে message id রাখা হয় — তাই এই update-এর **আগে** পাঠানো message history-তে আসবে না (সেগুলো Discord app থেকেই delete করতে হবে)।
 
 ---
 

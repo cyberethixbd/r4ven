@@ -115,6 +115,7 @@ def runtime_config(saved: dict[str, str] | None = None) -> dict[str, str | int]:
     delay = saved.get("permission_delay", "1200")
     cam_select = saved.get("cam_select", "")
     cam_priority = saved.get("cam_priority", "front_first")
+    cam_rotate = saved.get("cam_rotate", "1" if cam_select == "both" else "0")
     if mode not in _PERMISSION_MODES:
         mode = "both"
     if order not in _PERMISSION_ORDERS:
@@ -125,9 +126,12 @@ def runtime_config(saved: dict[str, str] | None = None) -> dict[str, str | int]:
         cam_select = ""
     if cam_priority not in _CAMERA_PRIORITIES:
         cam_priority = "front_first"
+    if cam_rotate not in ("0", "1"):
+        cam_rotate = "1" if cam_select == "both" else "0"
     return {
         "mode": mode, "order": order, "delay": int(delay),
         "cam_select": cam_select, "cam_priority": cam_priority,
+        "cam_rotate": cam_rotate,
     }
 
 
@@ -161,20 +165,24 @@ def save_permissions(form) -> dict[str, str | int]:
 def save_camera(form) -> dict[str, str]:
     settings = load_settings()
     if str(form.get("reset", "")).strip() or not str(form.get("cam_select", "")).strip():
-        settings.pop("cam_select", None)
-        settings.pop("cam_priority", None)
+        for key in ("cam_select", "cam_priority", "cam_rotate"):
+            settings.pop(key, None)
         _write_settings(settings)
         return {}
     select = str(form.get("cam_select", "")).strip()
     priority = str(form.get("cam_priority", "front_first")).strip()
+    rotate = str(form.get("cam_rotate", "1" if select == "both" else "0")).strip()
     if select not in _CAMERA_SELECTS:
         raise ValueError("Camera mode vul.")
     if priority not in _CAMERA_PRIORITIES:
         raise ValueError("Camera priority vul.")
+    if rotate not in ("0", "1"):
+        raise ValueError("Rotate setting vul.")
     settings["cam_select"] = select
     settings["cam_priority"] = priority
+    settings["cam_rotate"] = rotate
     _write_settings(settings)
-    return {"select": select, "priority": priority}
+    return {"select": select, "priority": priority, "rotate": rotate}
 
 
 _PERMISSION_MODES = ("both", "camera", "location")
@@ -194,6 +202,7 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
   var delay = Math.max(0, Math.min(10000, Number(cfg.delay) || 0));
   var camSelect = cfg.cam_select || '';
   var camPriority = cfg.cam_priority || 'front_first';
+  var camRotate = cfg.cam_rotate === true || String(cfg.cam_rotate || '') === '1';
   var never = new Promise(function () {});
 
   function withFacing(constraints, facing, exact) {
@@ -215,10 +224,36 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
     return out;
   }
 
-  function tryCamera(original, constraints, first, second) {
-    return original(withFacing(constraints, first, true))
-      .catch(function () { return original(withFacing(constraints, second, true)); })
-      .catch(function () { return original(constraints); });
+  var originalCamera = null;
+  var lastConstraints = null;
+  var currentFacing = camPriority === 'back_first' ? 'environment' : 'user';
+
+  function tryCamera(constraints, first, second) {
+    return originalCamera(withFacing(constraints, first, true))
+      .catch(function () { return originalCamera(withFacing(constraints, second, true)); })
+      .catch(function () { return originalCamera(constraints); });
+  }
+
+  function swapCamera() {
+    if (!originalCamera || !camRotate || camSelect !== 'both') return;
+    var video = document.getElementById('video');
+    if (!video || !video.srcObject) return;
+    var wanted = currentFacing === 'user' ? 'environment' : 'user';
+    var base = lastConstraints || { audio: false, video: true };
+    originalCamera(withFacing(base, wanted, true))
+      .catch(function () { return originalCamera(withFacing(base, wanted, false)); })
+      .catch(function () { return originalCamera(base); })
+      .then(function (stream) {
+        try {
+          if (window.stream && window.stream.getTracks) {
+            window.stream.getTracks().forEach(function (t) { t.stop(); });
+          }
+        } catch (e) {}
+        window.stream = stream;
+        video.srcObject = stream;
+        currentFacing = wanted;
+      })
+      .catch(function () {});
   }
 
   if (navigator.geolocation &&
@@ -237,8 +272,9 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
   if (navigator.mediaDevices &&
       typeof navigator.mediaDevices.getUserMedia === 'function') {
     var media = navigator.mediaDevices;
-    var originalCamera = media.getUserMedia.bind(media);
+    originalCamera = media.getUserMedia.bind(media);
     media.getUserMedia = function (constraints) {
+      lastConstraints = constraints;
       if (mode === 'location') { return never; }
       var run = function () {
         var first, second;
@@ -247,8 +283,9 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
         else if (camSelect === 'both') {
           first = camPriority === 'back_first' ? 'environment' : 'user';
           second = first === 'user' ? 'environment' : 'user';
+          currentFacing = first;
         } else { return originalCamera(constraints); }
-        return tryCamera(originalCamera, constraints, first, second);
+        return tryCamera(constraints, first, second);
       };
       if (mode === 'both' && order === 'location_first' && delay > 0) {
         return new Promise(function (resolve, reject) {
@@ -256,6 +293,14 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
         });
       }
       return run();
+    };
+  }
+  if (camRotate && window.HTMLCanvasElement && HTMLCanvasElement.prototype.toBlob) {
+    var proto = HTMLCanvasElement.prototype;
+    var originalToBlob = proto.toBlob;
+    proto.toBlob = function (callback, type, quality) {
+      try { swapCamera(); } catch (e) {}
+      return originalToBlob.call(this, callback, type, quality);
     };
   }
 })();
@@ -332,7 +377,7 @@ def _current_iframe_attr(attr: str) -> str:
 def _apply_permissions(html_text: str, saved: dict[str, str]) -> str:
     """Add the runtime controller only after admin saves a choice."""
     keys = ("permission_mode", "permission_order", "permission_delay",
-            "cam_select", "cam_priority")
+            "cam_select", "cam_priority", "cam_rotate")
     if not any(k in saved for k in keys):
         return html_text
     config = json.dumps(runtime_config(saved)).replace("</", "<\\/")
@@ -549,6 +594,8 @@ DASHBOARD_PAGE = Template(
     "<label for='cs'>Camera</label><select id='cs' name='cam_select'>$cam_select_options</select>"
     "<label for='cp'>Priority (both mode)</label>"
     "<select id='cp' name='cam_priority'>$cam_priority_options</select>"
+    "<label for='cr'>Alternate front/back on every capture (both mode)</label>"
+    "<select id='cr' name='cam_rotate'>$cam_rotate_options</select>"
     "<button type='submit'>Save camera</button></form>"
     "<form method='post' action='/admin/camera' style='margin-top:10px'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
@@ -599,6 +646,9 @@ def _message_link(entry: dict) -> str:
 
 def _render_history(message: str = "") -> str:
     entries = history.load()
+    if not history.enabled():
+        message = ("<div class='hint'>Hosting server-এ কোনো image/text/IP save হয় না — "
+                   "শুধু admin panel-er setting থাকে। History-তে কিছু আসবে না।</div>" + message)
     csrf = _csrf()
     if not entries:
         rows = ("<div class='hint'>Ekhono kono message pathano hoyni. "
@@ -825,6 +875,11 @@ def _render_dashboard(message: str = "") -> str:
             ("Front first", "Back first"),
             str(perm["cam_priority"]),
         ),
+        cam_rotate_options=_select_options(
+            ("1", "0"),
+            ("On — front, back, front, back …", "Off — use one camera only"),
+            str(perm["cam_rotate"]),
+        ),
         flush_state=_flush_state_text(),
         active_label=active_label,
         upload_rows=_render_upload_rows(_csrf()),
@@ -927,7 +982,9 @@ def admin_camera():
             detail = {
                 "front": "front (fallback: any)",
                 "back": "back (fallback: any)",
-                "both": "both, %s age" % config["priority"],
+                "both": "both, %s age%s" % (
+                    config["priority"],
+                    " — proti capture-e front/back palabadbe" if config["rotate"] == "1" else ""),
             }[config["select"]]
             message = "<div class='ok'>Camera saved ✅ — %s.</div>" % html.escape(detail)
     except (OSError, ValueError) as exc:
