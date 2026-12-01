@@ -199,6 +199,8 @@ https://discord.com/
 - Open `<your-link>/admin` (local: `http://127.0.0.1:8000/admin`).
 - Login — user: `tarifbro`, password: `tarifbro`.
 - Change the preview iframe link / height there and click **Save**. Reload the target page to see it.
+- **Live YouTube**: paste an 11-character video ID (or a `youtu.be` / `youtube.com` link) and save — that video plays on the homepage (inline in the existing iframe; if an uploaded page has no iframe, a player is added without touching its JS). Clear the field and save to go back to the preview link.
+- **Upload index.html**: upload any `.html` / `.htm` file (max 2 MB) — it immediately becomes the homepage. The **last 5** uploads are kept; each can be made active again with **Use** or removed with **Delete**. **Use default module page** restores the original `index.html`.
 - **History** tab: every message/photo the tool sent to Discord is listed with time, type and a link. **Unsend** deletes it from the channel, **Unsend all** clears the list. A webhook can only unsend messages posted by that same webhook.
 - **Flush channel** button (History tab-এর নিচে): password দিয়ে confirm করলে পুরো channel-এর message delete হয়। এটি শুধু `DISCORD_BOT_TOKEN` + `DISCORD_CHANNEL_ID` থাকলে **সব** message মুছতে পারে (bot-এ `Manage Messages` permission লাগবে); না থাকলে webhook দিয়ে শুধু tool-এর পাঠানো message গুলো মুছে।
 - Saved in `admin_settings.json` (git-ignored); history in `admin_history.json` (git-ignored); session key in `.admin_secret.key` (git-ignored).
@@ -224,6 +226,7 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
    | `R4VEN_MODULE` | `all` / `cam` / `gps` / `ip` (default `all`) | না |
    | `TARGET_URL` | ছবি পাঠানোর কাস্টম URL | না (না দিলে `/image` ব্যবহার হবে) |
    | `ADMIN_SETTINGS_JSON` | initial preview setting, যেমন `{"preview_url":"https://example.com","iframe_height":"900"}` | না |
+   | `ADMIN_UPLOADS_JSON` | uploaded index.html (last 5) file-r stable path (na dile `/tmp`) | na |
    | `ADMIN_HISTORY_JSON` | history ফাইলের stable path (না দিলে `/tmp`) | না |
    | `DISCORD_BOT_TOKEN` | পুরো channel flush করার জন্য bot token (`Manage Messages` permission) | না |
    | `DISCORD_CHANNEL_ID` | যে channel flush হবে (না দিলে history থেকে নেওয়ার চেষ্টা করবে) | না |
@@ -237,6 +240,7 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
 - Serveo / Cloudflare tunnel আর port-selection_menu শুধু local CLI-র জন্য — Vercel-এ লাগবে না (Vercel নিজে HTTPS দেয়)।
 - ক্যামেরা ছবি disk-এ না লিখে সরাসরি Discord-এ পাঠানো হয় (`/image`)।
 - Admin setting আর history Vercel-এ `/tmp`-এ থাকে; নতুন instance/cold start-এ হারাতে পারে। Stable চাইলে `ADMIN_SETTINGS_JSON` / `ADMIN_HISTORY_JSON` দিন বা Vercel KV/Blob যোগ করে নিন।
+- Uploaded `index.html` (last 5) ar live YouTube setting o `/tmp`-e thake; naya instance-e harate pare. Stable chainle `ADMIN_UPLOADS_JSON` / `ADMIN_SETTINGS_JSON` use korun.
 - History-তে পুরোনো message দেখাতে webhook-এর `wait=true` response থেকে message id রাখা হয় — তাই এই update-এর **আগে** পাঠানো message history-তে আসবে না (সেগুলো Discord app থেকেই delete করতে হবে)।
 
 ---

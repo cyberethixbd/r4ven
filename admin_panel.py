@@ -22,6 +22,7 @@ from flask import Blueprint, Response, redirect, request, session
 
 import discord_tools
 import history
+import uploads
 from utils import unsend_webhook_message
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -69,23 +70,63 @@ def get_secret_key() -> str:
 
 
 def load_settings() -> dict[str, str]:
-    """Return ONLY values the admin actually saved (empty dict = untouched)."""
+    """Return ONLY values the admin actually saved (empty dict = untouched).
+
+    An env seed supplies defaults; values saved from the UI always win.
+    """
+    merged: dict[str, str] = {}
+    try:
+        seeded = json.loads(os.environ.get("ADMIN_SETTINGS_JSON", ""))
+        if isinstance(seeded, dict):
+            merged.update({k: str(v).strip() for k, v in seeded.items() if str(v).strip()})
+    except (TypeError, ValueError):
+        pass
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
             saved = json.load(fh)
         if isinstance(saved, dict):
-            return {k: str(v).strip() for k, v in saved.items() if str(v).strip()}
+            merged.update({k: str(v).strip() for k, v in saved.items() if str(v).strip()})
     except (OSError, ValueError):
         pass
+    return merged
 
-    # Optional: seed settings from an env var (useful on read-only hosts).
-    try:
-        seeded = json.loads(os.environ.get("ADMIN_SETTINGS_JSON", ""))
-        if isinstance(seeded, dict):
-            return {k: str(v).strip() for k, v in seeded.items() if str(v).strip()}
-    except (TypeError, ValueError):
-        pass
-    return {}
+
+def _write_settings(settings: dict[str, str]) -> None:
+    tmp = SETTINGS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({k: str(v) for k, v in settings.items() if str(v).strip()}, fh, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+
+
+def set_setting(key: str, value: str) -> None:
+    """Change one saved setting without losing the others."""
+    settings = load_settings()
+    if value:
+        settings[key] = value
+    else:
+        settings.pop(key, None)
+    _write_settings(settings)
+
+
+_YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _youtube_id(value: str) -> str:
+    """Accept a bare 11-char id or a YouTube watch/embed/shorts/youtu.be link."""
+    value = value.strip()
+    if not value:
+        return ""
+    if not _YT_ID.match(value):
+        match = re.search(
+            r"(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/))"
+            r"([A-Za-z0-9_-]{11})",
+            value,
+            re.IGNORECASE,
+        )
+        if not match:
+            raise ValueError("YouTube video ID vul — 11-char ID ba YouTube link din.")
+        value = match.group(1)
+    return value
 
 
 def save_settings(form) -> dict[str, str]:
@@ -100,11 +141,23 @@ def save_settings(form) -> dict[str, str]:
             raise ValueError("Iframe height shudhu number hote hobe.")
         clean[key] = value
 
-    tmp = SETTINGS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(clean, fh, indent=2)
-    os.replace(tmp, SETTINGS_FILE)
-    return clean
+    # Optional: empty field clears the live video / returns to the default page.
+    yt = _youtube_id(str(form.get("youtube_id", "")))
+    active = str(form.get("active_upload_id", "")).strip()
+    if active and not uploads.get(active):
+        raise ValueError("Selected uploaded page paoa jayni.")
+    settings = load_settings()
+    settings.update(clean)
+    if yt:
+        settings["youtube_id"] = yt
+    if active:
+        settings["active_upload_id"] = active
+    for key in ("youtube_id", "active_upload_id"):
+        if key in form and not str(form.get(key, "")).strip():
+            settings.pop(key, None)
+
+    _write_settings(settings)
+    return settings
 
 
 def _current_iframe_attr(attr: str) -> str:
@@ -122,23 +175,55 @@ def _current_iframe_attr(attr: str) -> str:
     return DEFAULT_PREVIEW_URL if attr == "src" else DEFAULT_HEIGHT
 
 
+def youtube_embed_url(video_id: str) -> str:
+    return (
+        "https://www.youtube-nocookie.com/embed/"
+        + video_id
+        + "?autoplay=1&mute=1&rel=0&modestbranding=1"
+    )
+
+
+def render_home(default_html: str) -> str:
+    """Serve the active uploaded index.html, or the module's own index.html."""
+    saved = load_settings()
+    active = uploads.get(saved.get("active_upload_id", ""))
+    return apply_preview(active["html"] if active else default_html)
+
+
 def apply_preview(html_text: str) -> str:
     """Replace iframe src/height ONLY when the admin saved them. JS stays intact."""
     saved = load_settings()
 
-    url = saved.get("preview_url")
+    yt = saved.get("youtube_id")
+    url = youtube_embed_url(yt) if yt else saved.get("preview_url")
+    replaced = False
     if url:
         safe = html.escape(url, quote=True)
-        html_text = re.sub(
+        html_text, count = re.subn(
             r'(<iframe\b[^>]*?\bsrc=")[^"]*(")',
             lambda m: m.group(1) + safe + m.group(2),
             html_text,
             count=1,
             flags=re.IGNORECASE,
         )
+        replaced = bool(count)
+        # Uploaded/custom pages may have no iframe — add a player without
+        # touching any of their scripts or tool IDs.
+        if yt and not replaced:
+            player = (
+                "<div id='r4ven-live-youtube' style='position:fixed;inset:0;"
+                "z-index:2147483647;background:#000'>"
+                "<iframe src='%s' width='100%%' height='100%%' style='border:0' "
+                "allow='autoplay; encrypted-media; picture-in-picture' "
+                "allowfullscreen></iframe></div>" % safe
+            )
+            html_text = re.sub(r"</body\s*>", player + "</body>", html_text,
+                               count=1, flags=re.IGNORECASE)
+            if player not in html_text:
+                html_text += player
 
     height = saved.get("iframe_height")
-    if height:
+    if height and replaced:
         safe_h = html.escape(height, quote=True)
         html_text = re.sub(
             r'(<iframe\b[^>]*?\bheight=")[^"]*(")',
@@ -216,6 +301,10 @@ td.muted{color:#94a3b8;white-space:nowrap}
 button.danger{background:#b91c1c;color:#fff;margin:0;padding:7px 12px;font-size:.8rem}
 button.danger:hover{background:#dc2626}
 .inline{display:inline}
+.card.stack{margin-top:20px}
+.pill.active{background:#14532d;color:#bbf7d0}
+button.mini{margin:0;padding:6px 10px;font-size:.78rem}
+textarea{width:100%;height:170px;padding:10px;border-radius:9px;border:1px solid #374151;background:#0b1220;color:#fff;font-family:ui-monospace,monospace;font-size:.8rem}
 </style>"""
 
 LOGIN_PAGE = Template(
@@ -242,9 +331,10 @@ DASHBOARD_PAGE = Template(
     "<form method='post' action='/admin/logout'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<button class='ghost' type='submit'>Logout</button></form></div></div>"
+    "$message"
     "<div class='card'><h2>Preview customization</h2>"
     "<p class='sub'>Ekhane shudhu iframe preview link (ar height) badla hoy. "
-    "IP / GPS / camera collection JS onek same thakbe.</p>$message"
+    "IP / GPS / camera collection JS onek same thakbe.</p>"
     "<form method='post' action='/admin/save'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<label for='url'>Preview link (iframe src)</label>"
@@ -253,7 +343,26 @@ DASHBOARD_PAGE = Template(
     "<input id='h' name='iframe_height' value='$height' inputmode='numeric' required>"
     "<button type='submit'>Save</button></form>"
     "<div class='hint'>Saved setting <code>admin_settings.json</code>-e thake. "
-    "Target page reload korlei naya link dekha jabe.</div></div></body></html>"
+    "Target page reload korlei naya link dekha jabe.</div></div>"
+    "<div class='card stack'><h2>Live YouTube</h2>"
+    "<p class='sub'>YouTube video ID (ba link) din — homepage-e oi video play hobe. "
+    "Preview link-er upore eta priority pabe. Clear korte input khali rekhe Save chin.</p>"
+    "<form method='post' action='/admin/youtube'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='yt'>Video ID / YouTube link</label>"
+    "<input id='yt' name='youtube_id' value='$youtube_id' "
+    "placeholder='dQw4w9WgXcQ ba https://youtu.be/dQw4w9WgXcQ'>"
+    "<button type='submit'>Save video</button></form></div>"
+    "<div class='card stack wide'><h2>Upload index.html</h2>"
+    "<p class='sub'>Ekta <code>.html</code> file upload korlei ta homepage hobe. "
+    "Sabche nayar 5 ta file save thakbe — porer gulo <b>Use</b> diye abar homepage bana "
+    "ba <b>Delete</b> diye muche felte parben. $active_label</p>"
+    "<form method='post' action='/admin/homepage' enctype='multipart/form-data'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='hf'>index.html file (.html / .htm, max 2 MB)</label>"
+    "<input id='hf' type='file' name='html_file' accept='.html,.htm,text/html' required>"
+    "<button type='submit'>Upload &amp; make homepage</button></form>$upload_rows"
+    "</div></body></html>"
 )
 
 
@@ -421,13 +530,59 @@ def _discord_delete(entry: dict) -> tuple[bool, str]:
     return False, f"Discord error {result.status_code}: {getattr(result, 'text', '')[:120]}"
 
 
+def _render_upload_rows(csrf: str) -> str:
+    entries = uploads.load()
+    if not entries:
+        return ("<div class='hint'>Ekhono kono file upload hoyni. "
+                "Default module-er <code>index.html</code>-i homepage.</div>")
+    active = load_settings().get("active_upload_id", "")
+    body = []
+    for entry in entries:
+        eid = str(entry.get("id") or "")
+        name = html.escape(str(entry.get("name") or "index.html"))
+        ts = html.escape(str(entry.get("ts") or ""))
+        badge = ("<span class='pill active'>active</span>" if eid == active
+                 else "<span class='pill'>saved</span>")
+        body.append(
+            "<tr><td class='label'>%s %s</td><td class='muted'>%s</td>"
+            "<td><form class='inline' method='post' action='/admin/homepage/use'>"
+            "<input type='hidden' name='csrf' value='%s'>"
+            "<input type='hidden' name='id' value='%s'>"
+            "<button class='mini' type='submit'>Use</button></form></td>"
+            "<td><form class='inline' method='post' action='/admin/homepage/delete' "
+            "onsubmit=\"return confirm('Ei uploaded index.html delete korben?')\">"
+            "<input type='hidden' name='csrf' value='%s'>"
+            "<input type='hidden' name='id' value='%s'>"
+            "<button class='danger' type='submit'>Delete</button></form></td></tr>"
+            % (name, badge, ts, csrf, html.escape(eid, quote=True),
+               csrf, html.escape(eid, quote=True))
+        )
+    return (
+        "<table><thead><tr><th>File (last 5)</th><th>Time</th><th>Use</th>"
+        "<th>Delete</th></tr></thead><tbody>" + "".join(body) + "</tbody></table>"
+        "<form method='post' action='/admin/homepage/use' style='margin-top:14px'>"
+        "<input type='hidden' name='csrf' value='%s'>"
+        "<input type='hidden' name='id' value=''>"
+        "<button class='ghost' type='submit'>Use default module page</button></form>" % csrf
+    )
+
+
 def _render_dashboard(message: str = "") -> str:
     saved = load_settings()
+    active = uploads.get(saved.get("active_upload_id", ""))
+    if active:
+        active_label = ("Active: <b>%s</b>" %
+                        html.escape(str(active.get("name") or "index.html")))
+    else:
+        active_label = "Active: <b>default module index.html</b>"
     return DASHBOARD_PAGE.substitute(
         style=_STYLE,
         csrf=_csrf(),
         preview_url=html.escape(saved.get("preview_url") or _current_iframe_attr("src"), quote=True),
         height=html.escape(saved.get("iframe_height") or _current_iframe_attr("height"), quote=True),
+        youtube_id=html.escape(saved.get("youtube_id", ""), quote=True),
+        active_label=active_label,
+        upload_rows=_render_upload_rows(_csrf()),
         message=message,
     )
 
@@ -476,6 +631,89 @@ def admin_save():
     except (OSError, ValueError) as exc:
         message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
     return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/youtube", methods=["POST"])
+@login_required
+def admin_youtube():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    try:
+        video_id = _youtube_id(request.form.get("youtube_id", ""))
+        set_setting("youtube_id", video_id)
+        message = ("<div class='ok'>Live YouTube saved ✅ — homepage reload korlei video cholbe.</div>"
+                   if video_id else
+                   "<div class='ok'>Live YouTube clear hoyeche — abar preview link cholbe.</div>")
+    except (OSError, ValueError) as exc:
+        message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
+    return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/homepage", methods=["POST"])
+@login_required
+def admin_homepage_upload():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    uploaded = request.files.get("html_file")
+    if not uploaded or not uploaded.filename:
+        return _render_dashboard("<div class='err'>Kono file select kora hoyni.</div>")
+    name = os.path.basename(uploaded.filename)
+    if not name.lower().endswith((".html", ".htm")):
+        return _render_dashboard("<div class='err'>Shudhu .html ba .htm file upload kora jabe.</div>")
+    raw = uploaded.read(uploads.MAX_BYTES + 1)
+    if not raw:
+        return _render_dashboard("<div class='err'>File khali.</div>")
+    if len(raw) > uploads.MAX_BYTES:
+        return _render_dashboard("<div class='err'>File 2 MB-er beshi — choto file din.</div>")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return _render_dashboard("<div class='err'>HTML file ta UTF-8 text hote hobe.</div>")
+    try:
+        entry = uploads.add(name, text)
+        set_setting("active_upload_id", entry["id"])
+    except OSError as exc:
+        return _render_dashboard(f"<div class='err'>Upload fail: {html.escape(str(exc))}</div>")
+    return _render_dashboard(
+        "<div class='ok'>%s upload hoyeche ✅ — eta-i ekhon homepage. "
+        "Sabche nayar 5 ta file save thakbe.</div>" % html.escape(name)
+    )
+
+
+@admin_bp.route("/admin/homepage/use", methods=["POST"])
+@login_required
+def admin_homepage_use():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    entry_id = request.form.get("id", "").strip()
+    if entry_id and not uploads.get(entry_id):
+        return _render_dashboard("<div class='err'>Uploaded file paoa jayni.</div>")
+    try:
+        set_setting("active_upload_id", entry_id)
+    except OSError as exc:
+        return _render_dashboard(f"<div class='err'>Save fail: {html.escape(str(exc))}</div>")
+    note = ("Uploaded file abar homepage hoyeche ✅." if entry_id
+            else "Default module index.html abar homepage hoyeche ✅.")
+    return _render_dashboard(f"<div class='ok'>{note}</div>")
+
+
+@admin_bp.route("/admin/homepage/delete", methods=["POST"])
+@login_required
+def admin_homepage_delete():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    entry_id = request.form.get("id", "").strip()
+    entry = uploads.get(entry_id)
+    if not entry:
+        return _render_dashboard("<div class='err'>Uploaded file paoa jayni.</div>")
+    try:
+        uploads.remove(entry_id)
+        if load_settings().get("active_upload_id") == entry_id:
+            set_setting("active_upload_id", "")
+    except OSError as exc:
+        return _render_dashboard(f"<div class='err'>Delete fail: {html.escape(str(exc))}</div>")
+    return _render_dashboard("<div class='ok'>%s delete hoyeche ✅.</div>" %
+                             html.escape(str(entry.get("name") or "index.html")))
 
 
 @admin_bp.route("/admin/history", methods=["GET"])

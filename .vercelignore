@@ -10,5 +10,7 @@ snapshots/
 *.js
 admin_settings.json
 admin_history.json
+admin_uploads.json
+admin_uploads.json.tmp
 .admin_secret.key
 dm.py

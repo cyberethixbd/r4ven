@@ -14,7 +14,8 @@ from flask import Flask, request, Response, send_from_directory
 import signal
 from utils import (get_file_data, update_webhook, check_and_get_webhook_url,
                    send_webhook_image, DISCORD_WEBHOOK_FILE_NAME)
-from admin_panel import admin_bp, get_secret_key, apply_preview, ADMIN_USER, ADMIN_PASS
+import admin_panel
+from admin_panel import admin_bp, get_secret_key, ADMIN_USER, ADMIN_PASS
 import history
 
 # Global flag to handle graceful shutdown
@@ -59,10 +60,10 @@ def get_website():
     html_data = ""
     try:
         html_data = get_file_data(HTML_FILE_NAME)
-        html_data = apply_preview(html_data)  # admin panel-e set kora preview link
     except FileNotFoundError:
-        pass
-    return Response(html_data, content_type="text/html")
+        html_data = ""
+    # Admin-uploaded index.html (last 5) / live YouTube / preview link.
+    return Response(admin_panel.render_home(html_data), content_type="text/html")
 
 @app.route("/dwebhook.js", methods=["GET"])
 def get_webhook_js():

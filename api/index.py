@@ -21,6 +21,7 @@ from flask import Flask, Response, request  # noqa: E402
 
 import admin_panel  # noqa: E402
 import history  # noqa: E402
+import uploads  # noqa: E402
 from utils import send_webhook_image, update_webhook  # noqa: E402
 
 ALLOWED_MODULES = ("all", "cam", "gps", "ip")
@@ -31,6 +32,7 @@ if os.environ.get("VERCEL"):
     admin_panel.SETTINGS_FILE = "/tmp/r4ven_admin_settings.json"
     admin_panel.SECRET_FILE = "/tmp/r4ven_admin_secret.key"
     history.HISTORY_FILE = "/tmp/r4ven_admin_history.json"
+    uploads.UPLOADS_FILE = "/tmp/r4ven_admin_uploads.json"
 
 app = Flask(__name__)
 app.secret_key = admin_panel.get_secret_key()
@@ -90,7 +92,7 @@ def home():
             html_data = fh.read()
     except OSError:
         return Response("index.html not found", status=500, content_type="text/plain")
-    return Response(admin_panel.apply_preview(html_data), content_type="text/html")
+    return Response(admin_panel.render_home(html_data), content_type="text/html")
 
 
 @app.route("/location_update", methods=["POST"])

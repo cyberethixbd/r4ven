@@ -11,5 +11,7 @@ admin_settings.json
 admin_settings.json.tmp
 admin_history.json
 admin_history.json.tmp
+admin_uploads.json
+admin_uploads.json.tmp
 .vercel
 .env*
