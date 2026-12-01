@@ -353,6 +353,9 @@ DASHBOARD_PAGE = Template(
     "<input id='yt' name='youtube_id' value='$youtube_id' "
     "placeholder='dQw4w9WgXcQ ba https://youtu.be/dQw4w9WgXcQ'>"
     "<button type='submit'>Save video</button></form></div>"
+    "<div class='card stack'><h2>Flush channel (all messages)</h2>"
+    "<p class='sub'>$flush_state</p>"
+    "<a class='btn' href='/admin/history#flush'>Open flush panel →</a></div>"
     "<div class='card stack wide'><h2>Upload index.html</h2>"
     "<p class='sub'>Ekta <code>.html</code> file upload korlei ta homepage hobe. "
     "Sabche nayar 5 ta file save thakbe — porer gulo <b>Use</b> diye abar homepage bana "
@@ -454,6 +457,15 @@ def _resolve_channel_id() -> str:
     return ""
 
 
+def _flush_state_text() -> str:
+    channel = _resolve_channel_id()
+    if os.environ.get("DISCORD_BOT_TOKEN", "").strip() and channel:
+        return ("Bot mode ON — channel <code>%s</code>-er <b>sob message</b> "
+                "delete kora jabe." % html.escape(channel))
+    return ("Webhook mode — shudhu ei tool-er pathano message delete hoy. "
+            "Pura flush-e <code>DISCORD_BOT_TOKEN</code> lagbe.")
+
+
 def _render_danger(csrf: str) -> str:
     channel = _resolve_channel_id()
     bot_mode = bool(os.environ.get("DISCORD_BOT_TOKEN", "").strip()) and bool(channel)
@@ -465,7 +477,7 @@ def _render_danger(csrf: str) -> str:
                 "Pura channel flush korte <code>DISCORD_BOT_TOKEN</code> + "
                 "<code>DISCORD_CHANNEL_ID</code> set korun.")
     return (
-        "<div style='margin-top:24px;border-top:1px solid #7f1d1d;padding-top:16px'>"
+        "<div id='flush' style='margin-top:24px;border-top:1px solid #7f1d1d;padding-top:16px'>"
         "<h2 style='color:#fca5a5'>Flush channel</h2>"
         "<p class='sub'>%s Ei kaj <b>undo hobe na</b> — confirm korte password din.</p>"
         "<form method='post' action='/admin/history/flush' "
@@ -581,6 +593,7 @@ def _render_dashboard(message: str = "") -> str:
         preview_url=html.escape(saved.get("preview_url") or _current_iframe_attr("src"), quote=True),
         height=html.escape(saved.get("iframe_height") or _current_iframe_attr("height"), quote=True),
         youtube_id=html.escape(saved.get("youtube_id", ""), quote=True),
+        flush_state=_flush_state_text(),
         active_label=active_label,
         upload_rows=_render_upload_rows(_csrf()),
         message=message,
