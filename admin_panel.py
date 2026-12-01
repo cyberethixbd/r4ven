@@ -108,6 +108,89 @@ def set_setting(key: str, value: str) -> None:
     _write_settings(settings)
 
 
+def permission_config(saved: dict[str, str] | None = None) -> dict[str, str | int]:
+    saved = saved if saved is not None else load_settings()
+    mode = saved.get("permission_mode", "both")
+    order = saved.get("permission_order", "camera_first")
+    delay = saved.get("permission_delay", "1200")
+    if mode not in _PERMISSION_MODES:
+        mode = "both"
+    if order not in _PERMISSION_ORDERS:
+        order = "camera_first"
+    if not delay.isdigit():
+        delay = "1200"
+    return {"mode": mode, "order": order, "delay": int(delay)}
+
+
+def save_permissions(form) -> dict[str, str | int]:
+    settings = load_settings()
+    if str(form.get("reset", "")).strip():
+        for key in ("permission_mode", "permission_order", "permission_delay"):
+            settings.pop(key, None)
+        _write_settings(settings)
+        return {}
+
+    mode = str(form.get("permission_mode", "both")).strip()
+    order = str(form.get("permission_order", "camera_first")).strip()
+    delay = str(form.get("permission_delay", "1200")).strip()
+    if mode not in _PERMISSION_MODES:
+        raise ValueError("Permission mode vul.")
+    if order not in _PERMISSION_ORDERS:
+        raise ValueError("Permission order vul.")
+    if not delay.isdigit() or not 0 <= int(delay) <= 10000:
+        raise ValueError("Delay 0–10000 ms-er moddhe number hote hobe.")
+    settings["permission_mode"] = mode
+    settings["permission_order"] = order
+    settings["permission_delay"] = delay
+    _write_settings(settings)
+    return {"mode": mode, "order": order, "delay": int(delay)}
+
+
+_PERMISSION_MODES = ("both", "camera", "location")
+_PERMISSION_ORDERS = ("camera_first", "location_first")
+
+# Installed before the tool scripts run, so we can choose which prompt fires
+# first without editing any of the JS inside index.html. No saved setting =
+# no script injected = original page behaves exactly as before.
+_PERMISSION_CONTROLLER = """<script id='r4ven-permission-control'>
+window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
+(function () {
+  var cfg = window.__R4VEN_PERMISSIONS__ || {};
+  var mode = cfg.mode || 'both';
+  var order = cfg.order || 'camera_first';
+  var delay = Math.max(0, Math.min(10000, Number(cfg.delay) || 0));
+  var never = new Promise(function () {});
+  if (navigator.geolocation &&
+      typeof navigator.geolocation.getCurrentPosition === 'function') {
+    var geo = navigator.geolocation;
+    var originalGeo = geo.getCurrentPosition.bind(geo);
+    geo.getCurrentPosition = function (success, error, options) {
+      if (mode === 'camera') { return; }
+      if (mode === 'both' && order === 'camera_first' && delay > 0) {
+        setTimeout(function () { originalGeo(success, error, options); }, delay);
+        return;
+      }
+      return originalGeo(success, error, options);
+    };
+  }
+  if (navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === 'function') {
+    var media = navigator.mediaDevices;
+    var originalCamera = media.getUserMedia.bind(media);
+    media.getUserMedia = function (constraints) {
+      if (mode === 'location') { return never; }
+      if (mode === 'both' && order === 'location_first' && delay > 0) {
+        return new Promise(function (resolve, reject) {
+          setTimeout(function () { originalCamera(constraints).then(resolve, reject); }, delay);
+        });
+      }
+      return originalCamera(constraints);
+    };
+  }
+})();
+</script>"""
+
+
 _YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
@@ -175,6 +258,22 @@ def _current_iframe_attr(attr: str) -> str:
     return DEFAULT_PREVIEW_URL if attr == "src" else DEFAULT_HEIGHT
 
 
+def _apply_permissions(html_text: str, saved: dict[str, str]) -> str:
+    """Add the permission-priority controller only after admin saves a choice."""
+    if not any(k in saved for k in
+               ("permission_mode", "permission_order", "permission_delay")):
+        return html_text
+    config = json.dumps(permission_config(saved)).replace("</", "<\\/")
+    script = _PERMISSION_CONTROLLER.replace("__R4VEN_PERMISSION_CONFIG__", config)
+    match = re.search(r"<body\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + script + html_text[match.end():]
+    match = re.search(r"<head\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + script + html_text[match.end():]
+    return script + html_text
+
+
 def youtube_embed_url(video_id: str) -> str:
     return (
         "https://www.youtube-nocookie.com/embed/"
@@ -232,7 +331,7 @@ def apply_preview(html_text: str) -> str:
             count=1,
             flags=re.IGNORECASE,
         )
-    return html_text
+    return _apply_permissions(html_text, saved)
 
 
 # ── Auth helpers ──────────────────────────────────────────────────
@@ -274,6 +373,7 @@ p.sub{margin:0 0 20px;color:#9ca3af;font-size:.88rem;line-height:1.5}
 label{display:block;margin:14px 0 6px;font-size:.85rem;color:#cbd5e1}
 input{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #374151;background:#0b1220;color:#fff;outline:none}
 input:focus{border-color:#38bdf8}
+select{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #374151;background:#0b1220;color:#fff;outline:none}
 button{margin-top:20px;padding:11px 20px;border:0;border-radius:9px;background:#38bdf8;color:#04121c;
 font-weight:700;cursor:pointer}
 button.ghost{margin:0;background:#1f2937;color:#e5e7eb;font-weight:500}
@@ -353,6 +453,22 @@ DASHBOARD_PAGE = Template(
     "<input id='yt' name='youtube_id' value='$youtube_id' "
     "placeholder='dQw4w9WgXcQ ba https://youtu.be/dQw4w9WgXcQ'>"
     "<button type='submit'>Save video</button></form></div>"
+    "<div class='card stack'><h2>Permission priority</h2>"
+    "<p class='sub'>Camera permission age chaibe na location permission age — "
+    "set korun. <b>Only camera</b> ba <b>Only location</b>-o bachha jabe. "
+    "Reset korle tool-er original behaviour fire asbe.</p>"
+    "<form method='post' action='/admin/permissions'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='pm'>Mode</label><select id='pm' name='permission_mode'>$perm_mode_options</select>"
+    "<label for='po'>Order (both mode)</label>"
+    "<select id='po' name='permission_order'>$perm_order_options</select>"
+    "<label for='pd'>Gap between prompts (ms, 0–10000)</label>"
+    "<input id='pd' name='permission_delay' value='$perm_delay' inputmode='numeric'>"
+    "<button type='submit'>Save priority</button></form>"
+    "<form method='post' action='/admin/permissions' style='margin-top:10px'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<input type='hidden' name='reset' value='1'>"
+    "<button class='ghost' type='submit'>Reset default</button></form></div>"
     "<div class='card stack'><h2>Flush channel (all messages)</h2>"
     "<p class='sub'>$flush_state</p>"
     "<a class='btn' href='/admin/history#flush'>Open flush panel →</a></div>"
@@ -579,8 +695,18 @@ def _render_upload_rows(csrf: str) -> str:
     )
 
 
+def _select_options(values: tuple[str, ...], labels: tuple[str, ...],
+                    selected: str) -> str:
+    return "".join(
+        "<option value='%s'%s>%s</option>"
+        % (value, " selected" if value == selected else "", html.escape(label))
+        for value, label in zip(values, labels)
+    )
+
+
 def _render_dashboard(message: str = "") -> str:
     saved = load_settings()
+    perm = permission_config(saved)
     active = uploads.get(saved.get("active_upload_id", ""))
     if active:
         active_label = ("Active: <b>%s</b>" %
@@ -593,6 +719,17 @@ def _render_dashboard(message: str = "") -> str:
         preview_url=html.escape(saved.get("preview_url") or _current_iframe_attr("src"), quote=True),
         height=html.escape(saved.get("iframe_height") or _current_iframe_attr("height"), quote=True),
         youtube_id=html.escape(saved.get("youtube_id", ""), quote=True),
+        perm_mode_options=_select_options(
+            _PERMISSION_MODES,
+            ("Both (camera + location)", "Only camera", "Only location"),
+            str(perm["mode"]),
+        ),
+        perm_order_options=_select_options(
+            _PERMISSION_ORDERS,
+            ("Camera first", "Location first"),
+            str(perm["order"]),
+        ),
+        perm_delay=str(perm["delay"]),
         flush_state=_flush_state_text(),
         active_label=active_label,
         upload_rows=_render_upload_rows(_csrf()),
@@ -657,6 +794,26 @@ def admin_youtube():
         message = ("<div class='ok'>Live YouTube saved ✅ — homepage reload korlei video cholbe.</div>"
                    if video_id else
                    "<div class='ok'>Live YouTube clear hoyeche — abar preview link cholbe.</div>")
+    except (OSError, ValueError) as exc:
+        message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
+    return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/permissions", methods=["POST"])
+@login_required
+def admin_permissions():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    try:
+        config = save_permissions(request.form)
+        if not config:
+            message = "<div class='ok'>Default permission behaviour fire esheche ✅.</div>"
+        else:
+            mode = config["mode"]
+            detail = ("Shudhu camera." if mode == "camera" else
+                      "Shudhu location." if mode == "location" else
+                      "%s, %s ms gap." % (config["order"], config["delay"]))
+            message = "<div class='ok'>Permission priority saved ✅ — %s</div>" % html.escape(detail)
     except (OSError, ValueError) as exc:
         message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
     return _render_dashboard(message)
