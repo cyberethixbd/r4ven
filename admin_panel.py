@@ -193,6 +193,42 @@ _CAMERA_PRIORITIES = ("front_first", "back_first")
 # Installed before the tool scripts run, so we can choose which prompt fires
 # first without editing any of the JS inside index.html. No saved setting =
 # no script injected = original page behaves exactly as before.
+_AUTO_HEIGHT_SCRIPT = """<script id='r4ven-auto-height'>
+window.__R4VEN_AUTO_HEIGHT__ = __R4VEN_AUTO_HEIGHT_CONFIG__;
+(function () {
+  var cfg = window.__R4VEN_AUTO_HEIGHT__ || {};
+  if (!cfg.enabled) { return; }
+  var max = Number(cfg.max) || 0;
+  function apply() {
+    var found = null;
+    var all = document.querySelectorAll('iframe');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.closest && el.closest('#r4ven-live-youtube')) { continue; }
+      found = el;
+      break;
+    }
+    if (!found) { return; }
+    var vv = window.visualViewport;
+    var vh = (vv && vv.height) || window.innerHeight || screen.height;
+    var vw = (vv && vv.width) || window.innerWidth || screen.width;
+    var mobile = vw <= 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    var h = Math.floor(vh);
+    if (max > 0 && h > max) { h = max; }
+    if (h < 200) { h = 200; }
+    found.style.height = h + 'px';
+    found.setAttribute('height', h);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply);
+  } else { apply(); }
+  window.addEventListener('resize', apply);
+  window.addEventListener('orientationchange', function () { setTimeout(apply, 150); });
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', apply); }
+})();
+</script>"""
+
+
 _RUNTIME_CONTROLLER = """<script id='r4ven-permission-control'>
 window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
 (function () {
@@ -374,6 +410,16 @@ def _current_iframe_attr(attr: str) -> str:
     return DEFAULT_PREVIEW_URL if attr == "src" else DEFAULT_HEIGHT
 
 
+def _insert_script(html_text: str, script: str) -> str:
+    match = re.search(r"<body\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + script + html_text[match.end():]
+    match = re.search(r"<head\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + script + html_text[match.end():]
+    return script + html_text
+
+
 def _apply_permissions(html_text: str, saved: dict[str, str]) -> str:
     """Add the runtime controller only after admin saves a choice."""
     keys = ("permission_mode", "permission_order", "permission_delay",
@@ -382,13 +428,19 @@ def _apply_permissions(html_text: str, saved: dict[str, str]) -> str:
         return html_text
     config = json.dumps(runtime_config(saved)).replace("</", "<\\/")
     script = _RUNTIME_CONTROLLER.replace("__R4VEN_PERMISSION_CONFIG__", config)
-    match = re.search(r"<body\b[^>]*>", html_text, re.IGNORECASE)
-    if match:
-        return html_text[:match.end()] + script + html_text[match.end():]
-    match = re.search(r"<head\b[^>]*>", html_text, re.IGNORECASE)
-    if match:
-        return html_text[:match.end()] + script + html_text[match.end():]
-    return script + html_text
+    return _insert_script(html_text, script)
+
+
+def _apply_auto_height(html_text: str, saved: dict[str, str]) -> str:
+    """Fit the preview iframe to the device screen; admin height is the cap."""
+    enabled = saved.get("auto_height", "1") != "0"
+    raw_height = saved.get("iframe_height", "")
+    config = json.dumps({
+        "enabled": enabled,
+        "max": int(raw_height) if raw_height.isdigit() else 0,
+    }).replace("</", "<\\/")
+    script = _AUTO_HEIGHT_SCRIPT.replace("__R4VEN_AUTO_HEIGHT_CONFIG__", config)
+    return _insert_script(html_text, script)
 
 
 def youtube_embed_url(video_id: str) -> str:
@@ -448,7 +500,7 @@ def apply_preview(html_text: str) -> str:
             count=1,
             flags=re.IGNORECASE,
         )
-    return _apply_permissions(html_text, saved)
+    return _apply_auto_height(_apply_permissions(html_text, saved), saved)
 
 
 # ── Auth helpers ──────────────────────────────────────────────────
@@ -586,6 +638,15 @@ DASHBOARD_PAGE = Template(
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<input type='hidden' name='reset' value='1'>"
     "<button class='ghost' type='submit'>Reset default</button></form></div>"
+    "<div class='card stack'><h2>Auto iframe height</h2>"
+    "<p class='sub'>Device screen-anusare iframe height auto adjust hoy — "
+    "mobile/desktop/orientation change-eta nije fit hoy. Admin height (upore) "
+    "maximum cap hisabe kaj kore.</p>"
+    "<form method='post' action='/admin/height'>"
+    "<input type='hidden' name='csrf' value='$csrf'>"
+    "<label for='ah'>Auto height</label>"
+    "<select id='ah' name='auto_height'>$auto_height_options</select>"
+    "<button type='submit'>Save</button></form></div>"
     "<div class='card stack'><h2>Camera selection</h2>"
     "<p class='sub'>Front / back / both camera — priority set korun. "
     "Preferred camera na thakle auto fallback hoy, tai <b>any camera</b> use hobe.</p>"
@@ -865,6 +926,11 @@ def _render_dashboard(message: str = "") -> str:
             str(perm["order"]),
         ),
         perm_delay=str(perm["delay"]),
+        auto_height_options=_select_options(
+            ("1", "0"),
+            ("On — fit to device automatically", "Off — use fixed height above"),
+            saved.get("auto_height", "1"),
+        ),
         cam_select_options=_select_options(
             ("",) + _CAMERA_SELECTS,
             ("Default (index.html)", "Front camera", "Back camera", "Both (with priority)"),
@@ -965,6 +1031,24 @@ def admin_permissions():
                       "%s, %s ms gap." % (config["order"], config["delay"]))
             message = "<div class='ok'>Permission priority saved ✅ — %s</div>" % html.escape(detail)
     except (OSError, ValueError) as exc:
+        message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
+    return _render_dashboard(message)
+
+
+@admin_bp.route("/admin/height", methods=["POST"])
+@login_required
+def admin_height():
+    if not _check_csrf():
+        return Response("Invalid CSRF token", status=400)
+    value = str(request.form.get("auto_height", "")).strip()
+    if value not in ("0", "1"):
+        return _render_dashboard("<div class='err'>Auto height setting vul.</div>")
+    try:
+        set_setting("auto_height", value)
+        message = ("<div class='ok'>Auto height on ✅ — iframe eta device screen-e fit hobe.</div>"
+                   if value == "1" else
+                   "<div class='ok'>Auto height off — fixed height cholbe.</div>")
+    except OSError as exc:
         message = f"<div class='err'>Save fail: {html.escape(str(exc))}</div>"
     return _render_dashboard(message)
 
