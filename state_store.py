@@ -98,7 +98,22 @@ def clear_cache() -> None:
         request_cache.clear()
 
 
-def read_json(name: str):
+def _read_blob(name: str, consistent: bool):
+    """Download one document.
+
+    ``consistent=True`` adds ``?cache=0`` so the read bypasses the Blob CDN and
+    reflects an overwrite immediately. Without it a write can look reverted for
+    up to 60 seconds when the same pathname is reused (settings/index).
+    """
+    sdk = _sdk()
+    if consistent:
+        head = sdk.head_blob(PREFIX + name)
+        separator = "&" if "?" in head.url else "?"
+        return sdk.get_blob(head.url + separator + "cache=0", access="private")
+    return sdk.get_blob(PREFIX + name, access="private")
+
+
+def read_json(name: str, *, consistent: bool = False):
     """Return the parsed document, or None when absent / unavailable."""
     cached = _lookup(name)
     if cached is not None:
@@ -106,7 +121,7 @@ def read_json(name: str):
     if not enabled():
         return None
     try:
-        result = _sdk().get_blob(PREFIX + name, access="private")
+        result = _read_blob(name, consistent)
         data = json.loads(result.body.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - missing blob is normal
         if exc.__class__.__name__ != "BlobNotFoundError":
@@ -136,14 +151,14 @@ def write_json(name: str, data) -> bool:
     return True
 
 
-def read_text(name: str) -> str | None:
+def read_text(name: str, *, consistent: bool = False) -> str | None:
     cached = _lookup(name)
     if cached is not None:
         return cached
     if not enabled():
         return None
     try:
-        result = _sdk().get_blob(PREFIX + name, access="private")
+        result = _read_blob(name, consistent)
         text = result.body.decode("utf-8")
     except Exception as exc:  # noqa: BLE001
         if exc.__class__.__name__ != "BlobNotFoundError":

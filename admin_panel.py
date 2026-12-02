@@ -82,7 +82,7 @@ def load_settings() -> dict[str, str]:
     cache. This is what makes camera/permission choices survive a reload that
     lands on a different function instance.
     """
-    remote = state_store.read_json("settings.json")
+    remote = state_store.read_json("settings.json", consistent=True)
     if isinstance(remote, dict):
         return _clean_settings(remote)
 

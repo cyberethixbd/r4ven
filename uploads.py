@@ -93,7 +93,7 @@ def _migrate_legacy(entries: list[dict]) -> list[dict]:
 def load() -> list[dict]:
     """Return upload metadata (id, ts, name) — never the HTML bodies."""
     if state_store.enabled():
-        remote = state_store.read_json(_INDEX_BLOB)
+        remote = state_store.read_json(_INDEX_BLOB, consistent=True)
         if isinstance(remote, list):
             return [_meta(e) for e in remote if isinstance(e, dict) and e.get("id")]
     entries = _read_local()
@@ -198,6 +198,7 @@ def clear_all() -> None:
     with _lock:
         for entry in load():
             _delete_html(str(entry.get("id") or ""))
+        # Write an explicit empty index instead of deleting it: the remote
+        # document must stay authoritative, otherwise an instance with stale
+        # /tmp upload files could resurrect them through the local fallback.
         _write_index([])
-        if state_store.enabled():
-            state_store.delete(_INDEX_BLOB)
