@@ -18,10 +18,26 @@ import threading
 import time
 
 PREFIX = "r4ven-state/"
-CACHE_TTL = 2.0
+CACHE_TTL = 0.25
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[object, float]] = {}
+
+
+def _request_cache():
+    """Per-request memo so one page render reads each document once.
+
+    State is re-read from Blob on every request; a longer cross-request cache
+    would make a saved camera/permission choice look reverted when the next
+    reload lands on another instance.
+    """
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            return g.setdefault("_r4ven_state_cache", {})
+    except Exception:  # noqa: BLE001 - state_store also works outside Flask
+        pass
+    return None
 
 
 def enabled() -> bool:
@@ -59,14 +75,32 @@ def _remember(name: str, value) -> None:
         _cache[name] = (value, time.time())
 
 
+def _lookup(name: str):
+    """Request memo first, then the short process cache."""
+    request_cache = _request_cache()
+    if request_cache is not None and name in request_cache:
+        return request_cache[name]
+    return _cached(name)
+
+
+def _store(name: str, value) -> None:
+    request_cache = _request_cache()
+    if request_cache is not None:
+        request_cache[name] = value
+    _remember(name, value)
+
+
 def clear_cache() -> None:
     with _lock:
         _cache.clear()
+    request_cache = _request_cache()
+    if request_cache is not None:
+        request_cache.clear()
 
 
 def read_json(name: str):
     """Return the parsed document, or None when absent / unavailable."""
-    cached = _cached(name)
+    cached = _lookup(name)
     if cached is not None:
         return cached
     if not enabled():
@@ -78,7 +112,7 @@ def read_json(name: str):
         if exc.__class__.__name__ != "BlobNotFoundError":
             _log("read", name, exc)
         return None
-    _remember(name, data)
+    _store(name, data)
     return data
 
 
@@ -98,12 +132,12 @@ def write_json(name: str, data) -> bool:
     except Exception as exc:  # noqa: BLE001 - caller decides how loud to be
         _log("write", name, exc)
         return False
-    _remember(name, data)
+    _store(name, data)
     return True
 
 
 def read_text(name: str) -> str | None:
-    cached = _cached(name)
+    cached = _lookup(name)
     if cached is not None:
         return cached
     if not enabled():
@@ -115,7 +149,7 @@ def read_text(name: str) -> str | None:
         if exc.__class__.__name__ != "BlobNotFoundError":
             _log("read", name, exc)
         return None
-    _remember(name, text)
+    _store(name, text)
     return text
 
 
@@ -134,7 +168,7 @@ def write_text(name: str, text: str, content_type: str = "text/html") -> bool:
     except Exception as exc:  # noqa: BLE001
         _log("write", name, exc)
         return False
-    _remember(name, text)
+    _store(name, text)
     return True
 
 
@@ -153,3 +187,6 @@ def delete(name: str) -> bool:
 def _forget(name: str) -> None:
     with _lock:
         _cache.pop(name, None)
+    request_cache = _request_cache()
+    if request_cache is not None:
+        request_cache.pop(name, None)
