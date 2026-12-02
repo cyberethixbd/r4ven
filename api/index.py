@@ -33,6 +33,7 @@ if os.environ.get("VERCEL"):
     admin_panel.SECRET_FILE = "/tmp/r4ven_admin_secret.key"
     history.HISTORY_FILE = "/tmp/r4ven_admin_history.json"
     uploads.UPLOADS_FILE = "/tmp/r4ven_admin_uploads.json"
+    uploads.UPLOAD_DIR = "/tmp/r4ven_admin_uploads"
     # Purge any history written by older deployments — no target data on host.
     for stale in (history.HISTORY_FILE, history.HISTORY_FILE + ".tmp"):
         try:

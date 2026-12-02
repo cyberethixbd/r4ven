@@ -1,0 +1,155 @@
+"""Durable admin state for serverless deployments.
+
+On Vercel the function filesystem lives in ``/tmp`` and is not shared between
+instances, so a setting saved on one request can look "lost" on the next one.
+When a Blob store is connected we keep the admin settings and uploaded pages in
+a private Vercel Blob store instead, and use the local file only as a cache /
+offline fallback.
+
+Local development keeps using the JSON files next to the project — nothing is
+sent anywhere unless ``VERCEL`` and Blob credentials are present.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+
+PREFIX = "r4ven-state/"
+CACHE_TTL = 2.0
+
+_lock = threading.Lock()
+_cache: dict[str, tuple[object, float]] = {}
+
+
+def enabled() -> bool:
+    """True when this process should talk to the remote Blob store."""
+    if not os.environ.get("VERCEL", "").strip():
+        return False
+    return bool(
+        os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
+        or (
+            os.environ.get("BLOB_STORE_ID", "").strip()
+            and os.environ.get("VERCEL_OIDC_TOKEN", "").strip()
+        )
+    )
+
+
+def _sdk():
+    from vercel.blob import sync as blob  # imported lazily for local runs
+    return blob
+
+
+def _log(action: str, name: str, exc: Exception) -> None:
+    sys.stderr.write(f"[r4ven-state] {action} {name} failed: {exc}\n")
+
+
+def _cached(name: str):
+    with _lock:
+        hit = _cache.get(name)
+    if hit and time.time() - hit[1] < CACHE_TTL:
+        return hit[0]
+    return None
+
+
+def _remember(name: str, value) -> None:
+    with _lock:
+        _cache[name] = (value, time.time())
+
+
+def clear_cache() -> None:
+    with _lock:
+        _cache.clear()
+
+
+def read_json(name: str):
+    """Return the parsed document, or None when absent / unavailable."""
+    cached = _cached(name)
+    if cached is not None:
+        return cached
+    if not enabled():
+        return None
+    try:
+        result = _sdk().get_blob(PREFIX + name, access="private")
+        data = json.loads(result.body.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - missing blob is normal
+        if exc.__class__.__name__ != "BlobNotFoundError":
+            _log("read", name, exc)
+        return None
+    _remember(name, data)
+    return data
+
+
+def write_json(name: str, data) -> bool:
+    if not enabled():
+        return False
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    try:
+        _sdk().put_blob(
+            PREFIX + name,
+            payload,
+            access="private",
+            allow_overwrite=True,
+            content_type="application/json",
+            cache_control_max_age=60,
+        )
+    except Exception as exc:  # noqa: BLE001 - caller decides how loud to be
+        _log("write", name, exc)
+        return False
+    _remember(name, data)
+    return True
+
+
+def read_text(name: str) -> str | None:
+    cached = _cached(name)
+    if cached is not None:
+        return cached
+    if not enabled():
+        return None
+    try:
+        result = _sdk().get_blob(PREFIX + name, access="private")
+        text = result.body.decode("utf-8")
+    except Exception as exc:  # noqa: BLE001
+        if exc.__class__.__name__ != "BlobNotFoundError":
+            _log("read", name, exc)
+        return None
+    _remember(name, text)
+    return text
+
+
+def write_text(name: str, text: str, content_type: str = "text/html") -> bool:
+    if not enabled():
+        return False
+    try:
+        _sdk().put_blob(
+            PREFIX + name,
+            text.encode("utf-8"),
+            access="private",
+            allow_overwrite=True,
+            content_type=content_type,
+            cache_control_max_age=60,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _log("write", name, exc)
+        return False
+    _remember(name, text)
+    return True
+
+
+def delete(name: str) -> bool:
+    _forget(name)
+    if not enabled():
+        return False
+    try:
+        _sdk().delete_blob(PREFIX + name)
+    except Exception as exc:  # noqa: BLE001
+        _log("delete", name, exc)
+        return False
+    return True
+
+
+def _forget(name: str) -> None:
+    with _lock:
+        _cache.pop(name, None)

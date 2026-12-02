@@ -207,7 +207,11 @@ https://discord.com/
 - **Camera selection**: choose **Front**, **Back**, or **Both (with priority: front first / back first)**. If the preferred camera is missing, the controller automatically falls back to the other camera and then to any available camera, so capture still works. **Reset camera default** restores the original `facingMode: "user"` from `index.html`.
 - **Both + alternate = on**: every capture switches front → back → front → back … and each frame is sent to Discord, so old frames never sit on the server.
 - **Fresh camera capture**: on by default — the injected controller keeps the `<video>` rendering (instead of a hidden element that freezes on the first frame) and redraws the canvas right before each `toBlob()`, so every upload is a new frame. Turn it off from the panel to restore the original behaviour.
-- **No target data on the host**: images go directly to Discord (never written to disk). On Vercel no image/text/IP/location history is stored at all — only the settings you save in the admin panel (in `/tmp`). Set `R4VEN_NO_PERSIST=1` to apply the same rule locally.
+- **Camera capture interval**: **3000 ms (3 seconds)** by default. A small setInterval wrapper only rewrites timers whose callback actually draws/sends a camera frame, so the original `1500` stays in `index.html` but captures go out every 3 seconds. Change it from the panel (500–60000 ms).
+- **Uploaded / YouTube pages still report**: if an uploaded page (or an arbitrary page shown under a YouTube overlay) has no camera/location code of its own, a fallback collector adds them — same `/image` and `/location_update` endpoints. Pages that already contain the original tool JS are left alone, so nothing is sent twice.
+- **Restart** button (top-right): clears all saved admin settings, uploaded pages, history and in-memory caches, then returns the homepage to the default `index.html` behaviour. On Vercel this is the state-side equivalent of a process restart (a function cannot restart itself).
+- **No target data on the host**: images go directly to Discord (never written to disk). On Vercel no image/text/IP/location history is stored at all — only the settings you save in the admin panel. Set `R4VEN_NO_PERSIST=1` to apply the same rule locally.
+- **Durable settings on Vercel**: camera/permission/preview choices and uploaded pages are stored in a private **Vercel Blob** store (`r4ven-state`), not in per-instance `/tmp`, so a reload lands on the same state even when another function instance answers. Locally the same data stays in the git-ignored JSON files.
 - **Upload index.html**: upload any `.html` / `.htm` file (max 2 MB) — it immediately becomes the homepage. The **last 5** uploads are kept; each can be made active again with **Use** or removed with **Delete**. **Use default module page** restores the original `index.html`.
 - **History** tab: every message/photo the tool sent to Discord is listed with time, type and a link. **Unsend** deletes it from the channel, **Unsend all** clears the list. A webhook can only unsend messages posted by that same webhook.
 - **Flush channel** button (History tab-এর নিচে): password দিয়ে confirm করলে পুরো channel-এর message delete হয়। এটি শুধু `DISCORD_BOT_TOKEN` + `DISCORD_CHANNEL_ID` থাকলে **সব** message মুছতে পারে (bot-এ `Manage Messages` permission লাগবে); না থাকলে webhook দিয়ে শুধু tool-এর পাঠানো message গুলো মুছে।
@@ -234,11 +238,13 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
    | `R4VEN_MODULE` | `all` / `cam` / `gps` / `ip` (default `all`) | না |
    | `TARGET_URL` | ছবি পাঠানোর কাস্টম URL | না (না দিলে `/image` ব্যবহার হবে) |
    | `ADMIN_SETTINGS_JSON` | initial preview setting, যেমন `{"preview_url":"https://example.com","iframe_height":"900"}` | না |
-   | `ADMIN_UPLOADS_JSON` | uploaded index.html (last 5) file-r stable path (na dile `/tmp`) | na |
+   | `ADMIN_UPLOADS_JSON` | uploaded index.html (last 5) file-r manual path (Blob connected thakle lage na) | না |
    | `ADMIN_HISTORY_JSON` | history ফাইলের stable path (না দিলে `/tmp`) | না |
    | `DISCORD_BOT_TOKEN` | পুরো channel flush করার জন্য bot token (`Manage Messages` permission) | না |
    | `DISCORD_CHANNEL_ID` | যে channel flush হবে (না দিলে history থেকে নেওয়ার চেষ্টা করবে) | না |
    | `ADMIN_FLUSH_PASSWORD` | Flush confirm password (না দিলে admin login password) | না |
+
+   **Durable admin state (recommended):** project root-e `vercel blob create-store r4ven-state --access private --yes` চালান। এতে `BLOB_READ_WRITE_TOKEN` project-e যোগ হবে এবং camera/preview/uploaded-page settings reload-er porও থাকবে। Store না থাকলে সব কিছু per-instance `/tmp`-এ ফিরে যাবে।
 
 4. **Deploy** চাপুন (প্রথম build ১–২ মিনিট নিতে পারে)।
 5. `https://<project>.vercel.app/` → টার্গেট পেজ; `https://<project>.vercel.app/admin` → admin panel (user `tarifbro`, pass `tarifbro`)।
@@ -247,8 +253,8 @@ Vercel-এ local CLI-র stdin menu, SSH tunnel আর local disk write চল�
 
 - Serveo / Cloudflare tunnel আর port-selection_menu শুধু local CLI-র জন্য — Vercel-এ লাগবে না (Vercel নিজে HTTPS দেয়)।
 - ক্যামেরা ছবি disk-এ না লিখে সরাসরি Discord-এ পাঠানো হয় (`/image`)।
-- Admin setting আর uploaded index.html শুধু Vercel-এ `/tmp`-এ থাকে; history থাকে না। Stable চাইলে `ADMIN_SETTINGS_JSON` / `ADMIN_UPLOADS_JSON` দিন বা Vercel KV/Blob যোগ করে নিন.
-- Uploaded `index.html` (last 5) ar live YouTube setting o `/tmp`-e thake; naya instance-e harate pare. Stable chainle `ADMIN_UPLOADS_JSON` / `ADMIN_SETTINGS_JSON` use korun.
+- Admin setting ar uploaded index.html Vercel-e private **Blob** store-e (`r4ven-state`) thake — tai reload-e camera selection / preview / uploads hariye jay na. History Vercel-e kono din store hoy na.
+- Uploaded `index.html` (last 5) ar live YouTube setting-o Blob-e persist hoy; `ADMIN_UPLOADS_JSON` / `ADMIN_SETTINGS_JSON` শুধু local/fallback path হিসেবে থাকে।
 - Vercel-এ `/location_update` / `/image` থেকে কোনো image, text বা IP history লেখা হয় না — Discord-এ শুধু message/cloud attachment থাকে।
 - Local mode-এ history-তে পুরোনো message দেখাতে webhook-এর `wait=true` response থেকে message id রাখা হয় — তাই এই update-এর **আগে** পাঠানো message history-তে আসবে না (সেগুলো Discord app থেকেই delete করতে হবে)।
 
