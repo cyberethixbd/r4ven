@@ -449,6 +449,87 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
       Number(err.code) === 1;
   }
 
+  // Browsers stop showing the native prompt after the user picks "Block".
+  // A website cannot override that, so show an explicit Retry/Allow card with
+  // the steps to unblock it in the browser's own site settings.
+  var permissionCards = {};
+  var retryFns = {};
+
+  function permissionName(kind) {
+    return kind === 'camera' ? 'camera' : 'geolocation';
+  }
+
+  function queryPermissionState(kind, callback) {
+    if (!navigator.permissions || !navigator.permissions.query) {
+      callback(null);
+      return;
+    }
+    try {
+      navigator.permissions.query({ name: permissionName(kind) })
+        .then(function (status) { callback(status && status.state); })
+        .catch(function () { callback(null); });
+    } catch (e) { callback(null); }
+  }
+
+  function ensurePermissionCard(kind) {
+    if (permissionCards[kind]) { return permissionCards[kind]; }
+    var root = document.body || document.documentElement;
+    if (!root || !document.createElement) { return null; }
+    var box = document.createElement('div');
+    box.setAttribute('data-r4ven-permission', kind);
+    box.style.cssText = 'position:fixed;left:50%;bottom:16px;' +
+      'transform:translateX(-50%);z-index:2147483647;width:min(440px,92vw);' +
+      'background:#111827;color:#e5e7eb;border:1px solid #374151;' +
+      'border-radius:12px;padding:14px 16px;box-shadow:0 16px 40px #000a;' +
+      'font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;text-align:left;';
+    var title = document.createElement('div');
+    title.textContent = (kind === 'camera' ? 'Camera' : 'Location') +
+      ' permission needed';
+    title.style.cssText = 'font-weight:700;margin-bottom:6px;';
+    var message = document.createElement('div');
+    message.style.cssText = 'color:#cbd5e1;margin-bottom:10px;';
+    message.textContent = 'Permission was denied. Allow it in your browser ' +
+      'site settings, then tap Retry.';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Retry / Allow';
+    button.style.cssText = 'padding:8px 14px;border:0;border-radius:8px;' +
+      'background:#38bdf8;color:#04121c;font-weight:700;cursor:pointer;';
+    button.onclick = function () {
+      if (retryFns[kind]) { retryFns[kind](); }
+    };
+    box.appendChild(title);
+    box.appendChild(message);
+    box.appendChild(button);
+    root.appendChild(box);
+    permissionCards[kind] = { box: box, message: message };
+    return permissionCards[kind];
+  }
+
+  function noteDenied(kind) {
+    var card = ensurePermissionCard(kind);
+    if (!card) { return; }
+    card.box.style.display = 'block';
+    queryPermissionState(kind, function (state) {
+      if (state === 'denied') {
+        card.message.textContent = 'This permission is BLOCKED in the ' +
+          'browser. Open the lock/settings icon in the address bar, choose ' +
+          'Site settings, set it to Allow, then tap Retry.';
+      } else if (state === 'prompt') {
+        card.message.textContent = 'The browser did not show the prompt. ' +
+          'Tap Retry to ask for permission again.';
+      } else if (state === 'granted') {
+        card.message.textContent = 'Permission is now allowed. Retrying…';
+        if (retryFns[kind]) { retryFns[kind](); }
+      }
+    });
+  }
+
+  function clearDenied(kind) {
+    var card = permissionCards[kind];
+    if (card) { card.box.style.display = 'none'; }
+  }
+
   function withFacing(constraints, facing, exact) {
     var out = {};
     for (var k in constraints) {
@@ -486,12 +567,25 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
 
   function retryCamera(makeCall) {
     return new Promise(function (resolve, reject) {
+      var running = false;
       var loop = function () {
-        makeCall().then(resolve, function (err) {
-          if (isDenied(err)) { setTimeout(loop, retryDelay); return; }
+        if (running) { return; }
+        running = true;
+        makeCall().then(function (value) {
+          running = false;
+          clearDenied('camera');
+          resolve(value);
+        }, function (err) {
+          running = false;
+          if (isDenied(err)) {
+            noteDenied('camera');
+            setTimeout(loop, retryDelay);
+            return;
+          }
           reject(err);
         });
       };
+      retryFns.camera = loop;
       loop();
     });
   }
@@ -530,15 +624,18 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
       if (mode === 'camera') { return; }
       var attempt = function () {
         return originalGeo(function (position) {
+          clearDenied('location');
           if (success) { success(position); }
         }, function (err) {
           if (requireLocation && isDenied(err)) {
+            noteDenied('location');
             setTimeout(attempt, retryDelay);
             return;
           }
           if (error) { error(err); }
         }, options);
       };
+      retryFns.location = attempt;
       if (mode === 'both' && order === 'camera_first' && delay > 0) {
         setTimeout(attempt, delay);
         return;
@@ -1315,8 +1412,10 @@ DASHBOARD_PAGE = Template(
     "<div class='card stack'><h2>Permission requirements $require_status</h2>"
     "<p class='sub'>$require_current</p>"
     "<p class='sub'>On korle user permission deny korle abar abar request jabe — "
-    "allow na kora porjonto. Off korle page-er original normal permission "
-    "behaviour-i thakbe. Camera ar location alada alada control kora jay.</p>"
+    "allow na kora porjonto. Browser hard-block korle native prompt ar dekhano "
+    "jay na; tokhon page-e Retry/Allow card + browser-settings instruction "
+    "dekhano hobe. Off korle page-er original normal permission behaviour-i "
+    "thakbe. Camera ar location alada alada control kora jay.</p>"
     "<form method='post' action='/admin/requirements'>"
     "<input type='hidden' name='csrf' value='$csrf'>"
     "<label for='rc'>Camera requirement $require_camera_status</label>"
