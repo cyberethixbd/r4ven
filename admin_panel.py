@@ -93,6 +93,14 @@ def load_settings() -> dict[str, str]:
             merged.update(_clean_settings(seeded))
     except (TypeError, ValueError):
         pass
+    # With durable storage connected, the Blob document is the only source of
+    # truth. Never fall back to this instance's /tmp copy: a stale /tmp file
+    # from an older request could be pushed back over a newer remote value.
+    if state_store.enabled():
+        if merged:
+            state_store.write_json("settings.json", merged)
+        return merged
+
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
             saved = json.load(fh)
@@ -100,10 +108,6 @@ def load_settings() -> dict[str, str]:
             merged.update(_clean_settings(saved))
     except (OSError, ValueError):
         pass
-    # First run after enabling Blob: push any local/env state to the store so
-    # the next instance sees the same values.
-    if merged and state_store.enabled():
-        state_store.write_json("settings.json", merged)
     return merged
 
 

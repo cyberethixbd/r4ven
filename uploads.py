@@ -96,6 +96,9 @@ def load() -> list[dict]:
         remote = state_store.read_json(_INDEX_BLOB, consistent=True)
         if isinstance(remote, list):
             return [_meta(e) for e in remote if isinstance(e, dict) and e.get("id")]
+        # Remote is authoritative: do not revive this instance's stale /tmp
+        # copies when the durable index is missing.
+        return []
     entries = _read_local()
     if any("html" in e for e in entries):
         entries = _migrate_legacy(entries)
@@ -167,6 +170,8 @@ def get(entry_id: str) -> dict | None:
     html_text = None
     if state_store.enabled():
         html_text = state_store.read_text(_blob_name(entry_id))
+        if html_text is None:
+            return None
     if html_text is None:
         try:
             with open(_html_path(entry_id), "r", encoding="utf-8") as fh:
