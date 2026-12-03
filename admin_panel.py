@@ -1138,15 +1138,31 @@ def youtube_embed_url(video_id: str) -> str:
     )
 
 
-def render_home(default_html: str) -> str:
+def render_home(default_html: str, base_href: str = "") -> str:
     """Serve the active uploaded index.html, or the module's own index.html."""
     saved = load_settings()
     active = uploads.get(saved.get("active_upload_id", ""))
-    return apply_preview(active["html"] if active else default_html)
+    return apply_preview(active["html"] if active else default_html,
+                         base_href=base_href)
 
 
-def apply_preview(html_text: str) -> str:
+def _insert_base(html_text: str, href: str) -> str:
+    """Make relative assets resolve from '/' when a page is served at a subpath."""
+    if not href or re.search(r"<base\b", html_text, re.IGNORECASE):
+        return html_text
+    tag = "<base href='%s'>" % html.escape(href, quote=True)
+    match = re.search(r"<head\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + tag + html_text[match.end():]
+    match = re.search(r"<html\b[^>]*>", html_text, re.IGNORECASE)
+    if match:
+        return html_text[:match.end()] + "<head>" + tag + "</head>" + html_text[match.end():]
+    return tag + html_text
+
+
+def apply_preview(html_text: str, base_href: str = "") -> str:
     """Replace iframe src/height ONLY when the admin saved them. JS stays intact."""
+    html_text = _insert_base(html_text, base_href)
     saved = load_settings()
 
     yt = saved.get("youtube_id")

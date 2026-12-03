@@ -17,7 +17,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from flask import Flask, Response, request, redirect  # noqa: E402
+from flask import Flask, Response, request  # noqa: E402
 
 import admin_panel  # noqa: E402
 import history  # noqa: E402
@@ -99,7 +99,8 @@ def home():
             html_data = fh.read()
     except OSError:
         return Response("index.html not found", status=500, content_type="text/plain")
-    return Response(admin_panel.render_home(html_data), content_type="text/html")
+    return Response(admin_panel.render_home(html_data, base_href="/"),
+                    content_type="text/html")
 
 
 @app.route("/location_update", methods=["POST"])
@@ -163,5 +164,11 @@ def health():
 
 @app.route("/<path:unknown>", methods=["GET", "HEAD"])
 def unknown_path(unknown):
-    """Any unknown URL (except /admin*) goes to the homepage."""
-    return redirect("/", code=302)
+    """Any unknown URL (except /admin*) serves the homepage; URL stays as-is."""
+    try:
+        with open(_module_index_path(), "r", encoding="utf-8") as fh:
+            html_data = fh.read()
+    except OSError:
+        return Response("index.html not found", status=500, content_type="text/plain")
+    return Response(admin_panel.render_home(html_data, base_href="/"),
+                    content_type="text/html")

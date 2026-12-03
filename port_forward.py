@@ -10,7 +10,7 @@ import argparse
 import re
 import time
 from flaredantic import FlareTunnel, FlareConfig
-from flask import Flask, request, Response, send_from_directory, redirect
+from flask import Flask, request, Response, send_from_directory
 import signal
 from utils import (get_file_data, update_webhook, check_and_get_webhook_url,
                    send_webhook_image, DISCORD_WEBHOOK_FILE_NAME)
@@ -55,15 +55,20 @@ def should_exclude_line(line):
     ]
     return any(pattern in line for pattern in exclude_patterns)
 
-@app.route("/", methods=["GET"])
-def get_website():
+def _home_response():
     html_data = ""
     try:
         html_data = get_file_data(HTML_FILE_NAME)
     except FileNotFoundError:
         html_data = ""
     # Admin-uploaded index.html (last 5) / live YouTube / preview link.
-    return Response(admin_panel.render_home(html_data), content_type="text/html")
+    return Response(admin_panel.render_home(html_data, base_href="/"),
+                    content_type="text/html")
+
+
+@app.route("/", methods=["GET"])
+def get_website():
+    return _home_response()
 
 @app.route("/dwebhook.js", methods=["GET"])
 def get_webhook_js():
@@ -96,8 +101,9 @@ def get_url():
 
 @app.route('/<path:unknown>', methods=['GET', 'HEAD'])
 def unknown_path(unknown):
-    # /admin routes stay intact; every other mistyped path returns home.
-    return redirect('/', code=302)
+    # /admin routes stay intact; every other mistyped path shows the homepage
+    # at the same URL, so the user's typed link does not change.
+    return _home_response()
 
 
 #run_flask function to handle threading
