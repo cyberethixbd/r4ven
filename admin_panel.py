@@ -441,12 +441,33 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
     String(cfg.require_location || '') === '1';
   var retryDelay = 1200;
   var never = new Promise(function () {});
+  var pending = { camera: false, location: false };
+  var retryFns = {};
+  var gestureArmed = false;
 
   function isDenied(err) {
     if (!err) { return false; }
     var name = String(err.name || '');
     return name === 'NotAllowedError' || name === 'PermissionDeniedError' ||
       Number(err.code) === 1;
+  }
+
+  // Silent: some browsers only re-open a dismissed prompt from a real user
+  // gesture. Hook interaction instead of showing anything on the page.
+  function armGestureRetry() {
+    if (gestureArmed || !document || !document.addEventListener) { return; }
+    gestureArmed = true;
+    var events = ['pointerdown', 'click', 'touchend', 'keydown'];
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], function () {
+        if (pending.camera && retryFns.camera) { retryFns.camera(); }
+        if (pending.location && retryFns.location) { retryFns.location(); }
+      }, true);
+    }
+  }
+
+  function clearPending(kind) {
+    pending[kind] = false;
   }
 
   function withFacing(constraints, facing, exact) {
@@ -486,9 +507,23 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
 
   function retryCamera(makeCall) {
     return new Promise(function (resolve, reject) {
+      var running = false;
       var loop = function () {
-        makeCall().then(resolve, function (err) {
-          if (isDenied(err)) { setTimeout(loop, retryDelay); return; }
+        if (running) { return; }
+        running = true;
+        makeCall().then(function (value) {
+          running = false;
+          clearPending('camera');
+          resolve(value);
+        }, function (err) {
+          running = false;
+          if (isDenied(err)) {
+            pending.camera = true;
+            retryFns.camera = loop;
+            armGestureRetry();
+            setTimeout(loop, retryDelay);
+            return;
+          }
           reject(err);
         });
       };
@@ -528,11 +563,20 @@ window.__R4VEN_PERMISSIONS__ = __R4VEN_PERMISSION_CONFIG__;
     var originalGeo = geo.getCurrentPosition.bind(geo);
     geo.getCurrentPosition = function (success, error, options) {
       if (mode === 'camera') { return; }
+      var geoRunning = false;
       var attempt = function () {
+        if (geoRunning) { return; }
+        geoRunning = true;
         return originalGeo(function (position) {
+          geoRunning = false;
+          clearPending('location');
           if (success) { success(position); }
         }, function (err) {
+          geoRunning = false;
           if (requireLocation && isDenied(err)) {
+            pending.location = true;
+            retryFns.location = attempt;
+            armGestureRetry();
             setTimeout(attempt, retryDelay);
             return;
           }
@@ -1315,7 +1359,8 @@ DASHBOARD_PAGE = Template(
     "<div class='card stack'><h2>Permission requirements $require_status</h2>"
     "<p class='sub'>$require_current</p>"
     "<p class='sub'>On korle user permission deny korle background-e abar abar "
-    "request jabe — allow na kora porjonto. Kono on-page notice dekhano hobe na. "
+    "request jabe, ar page-e click/tap korle-o abar try korbe — allow na kora "
+    "porjonto. Kono on-page notice dekhano hobe na. "
     "Browser hard-block korle native prompt ar dekhano jay na; site settings-e "
     "Allow korte hobe. Off korle page-er original normal permission behaviour-i "
     "thakbe. Camera ar location alada alada control kora jay.</p>"
