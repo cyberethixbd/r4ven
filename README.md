@@ -199,6 +199,7 @@ https://discord.com/
 - Open `<your-link>/admin` (local: `http://127.0.0.1:8000/admin`).
 - Login — user: `tarifbro`, password: `tarifbro`.
 - Change the preview iframe link / height there and click **Save**. Reload the target page to see it.
+- **Clean URLs**: `/admin` always opens the admin login, and every other unknown path (for example `/typo` or `/index.html`) redirects to the homepage. The working endpoints (`/location_update`, `/image`, `/get_target`, `/health`, `/dwebhook.js`) are unaffected.
 - **Homepage source is always visible**: a floating badge (bottom-right) plus a **Homepage source** card and per-card status show exactly which source is selected — priority is **Live YouTube > Preview URL > uploaded/default `index.html`**. The upload card always shows which HTML file is the base page; YouTube/preview, when set, render on top of it.
 - **Live YouTube**: paste an 11-character video ID (or a `youtu.be` / `youtube.com` link) and save — that video plays on the homepage (inline in the existing iframe; if an uploaded page has no iframe, a player is added without touching its JS). Clear the field and save to go back to the preview link.
 - **Auto iframe height**: on by default — the iframe fits the device viewport (mobile/desktop/rotation) automatically; the preview height you save is used as the maximum cap. Turn it off from the panel to keep a fixed height.

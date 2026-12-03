@@ -10,7 +10,7 @@ import argparse
 import re
 import time
 from flaredantic import FlareTunnel, FlareConfig
-from flask import Flask, request, Response, send_from_directory
+from flask import Flask, request, Response, send_from_directory, redirect
 import signal
 from utils import (get_file_data, update_webhook, check_and_get_webhook_url,
                    send_webhook_image, DISCORD_WEBHOOK_FILE_NAME)
@@ -92,6 +92,13 @@ def image():
 @app.route('/get_target', methods=['GET'])
 def get_url():
     return args.target
+
+
+@app.route('/<path:unknown>', methods=['GET', 'HEAD'])
+def unknown_path(unknown):
+    # /admin routes stay intact; every other mistyped path returns home.
+    return redirect('/', code=302)
+
 
 #run_flask function to handle threading
 def run_flask(folder_name):

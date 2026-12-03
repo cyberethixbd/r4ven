@@ -17,7 +17,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from flask import Flask, Response, request  # noqa: E402
+from flask import Flask, Response, request, redirect  # noqa: E402
 
 import admin_panel  # noqa: E402
 import history  # noqa: E402
@@ -159,3 +159,9 @@ def get_target():
 @app.route("/health", methods=["GET"])
 def health():
     return Response("ok", content_type="text/plain")
+
+
+@app.route("/<path:unknown>", methods=["GET", "HEAD"])
+def unknown_path(unknown):
+    """Any unknown URL (except /admin*) goes to the homepage."""
+    return redirect("/", code=302)
